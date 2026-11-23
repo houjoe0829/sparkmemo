@@ -224,15 +224,15 @@ const dictionary: TranslationDictionary = {
   "capture.menuCopy": "複製",
   "capture.menuSelectText": "選取文字",
   "capture.menuEdit": "編輯",
-  "capture.menuSendToMyClaudian": "發送至 Craftian",
-  "myclaudian.title": "發送至 Craftian",
+  "capture.menuSendToMyClaudian": "發送至 Koda",
+  "myclaudian.title": "發送至 Koda",
   "myclaudian.memoLabel": "這條 memo",
   "myclaudian.inputPlaceholder": "想讓 Claude 做什麼？留空也可以直接發。",
-  "myclaudian.send": "發送至 Craftian",
+  "myclaudian.send": "發送至 Koda",
   "myclaudian.sending": "正在發送…",
-  "myclaudian.sent": "已發送至 Craftian",
-  "myclaudian.failed": "Craftian 沒能收下這條訊息，看看它的對話面板是不是打不開。",
-  "myclaudian.unavailable": "沒裝 Craftian，或者版本太舊不支援。",
+  "myclaudian.sent": "已發送至 Koda",
+  "myclaudian.failed": "Koda 沒能收下這條訊息，看看它的對話面板是不是打不開。",
+  "myclaudian.unavailable": "沒裝 Koda，或者版本太舊不支援。",
   "myclaudian.source": "來源：Spark Memo 日記，{{date}} {{time}}",
   "capture.menuDeleteMemo": "刪除 memo",
   "capture.menuDeleteAudioOnlySingle": "僅刪除錄音檔案（保留文字）",
@@ -327,7 +327,7 @@ const dictionary: TranslationDictionary = {
   "preview.errorDecodeFailed": "無法讀取這張圖片。",
   "preview.errorCanvasUnavailable": "目前無法轉換圖片。",
   "preview.errorEncodeFailed": "無法將這張圖片轉換為 PNG。",
-  "myclaudian.sendError": "❌ 傳送到 Craftian 失敗：{{error}}"
+  "myclaudian.sendError": "❌ 傳送到 Koda 失敗：{{error}}"
 };
 
 export default dictionary;

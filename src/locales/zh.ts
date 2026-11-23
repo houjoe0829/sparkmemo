@@ -224,15 +224,15 @@ const zh: TranslationDictionary = {
   "capture.menuCopy": "复制",
   "capture.menuSelectText": "选择文本",
   "capture.menuEdit": "编辑",
-  "capture.menuSendToMyClaudian": "发送至 Craftian",
-  "myclaudian.title": "发送至 Craftian",
+  "capture.menuSendToMyClaudian": "发送至 Koda",
+  "myclaudian.title": "发送至 Koda",
   "myclaudian.memoLabel": "这条 memo",
   "myclaudian.inputPlaceholder": "想让 Claude 做什么？留空也可以直接发。",
-  "myclaudian.send": "发送至 Craftian",
+  "myclaudian.send": "发送至 Koda",
   "myclaudian.sending": "正在发送…",
-  "myclaudian.sent": "已发送至 Craftian",
-  "myclaudian.failed": "Craftian 没能收下这条消息，看看它的对话面板是不是打不开。",
-  "myclaudian.unavailable": "没装 Craftian，或者版本太旧不支持。",
+  "myclaudian.sent": "已发送至 Koda",
+  "myclaudian.failed": "Koda 没能收下这条消息，看看它的对话面板是不是打不开。",
+  "myclaudian.unavailable": "没装 Koda，或者版本太旧不支持。",
   "myclaudian.source": "来源：Spark Memo 日记，{{date}} {{time}}",
   "capture.menuDeleteMemo": "删除 memo",
   "capture.menuDeleteAudioOnlySingle": "仅删除录音文件（保留文字）",
@@ -327,7 +327,7 @@ const zh: TranslationDictionary = {
   "preview.errorDecodeFailed": "无法读取这张图片。",
   "preview.errorCanvasUnavailable": "当前无法转换图片。",
   "preview.errorEncodeFailed": "无法将这张图片转换为 PNG。",
-  "myclaudian.sendError": "❌ 发送到 Craftian 失败：{{error}}"
+  "myclaudian.sendError": "❌ 发送到 Koda 失败：{{error}}"
 };
 
 export default zh;

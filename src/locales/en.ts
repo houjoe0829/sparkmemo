@@ -222,15 +222,15 @@ const en = {
   "capture.menuCopy": "Copy",
   "capture.menuSelectText": "Select text",
   "capture.menuEdit": "Edit",
-  "capture.menuSendToMyClaudian": "Send to Craftian",
-  "myclaudian.title": "Send to Craftian",
+  "capture.menuSendToMyClaudian": "Send to Koda",
+  "myclaudian.title": "Send to Koda",
   "myclaudian.memoLabel": "This memo",
   "myclaudian.inputPlaceholder": "What should Claude do with it? You can also just send it.",
-  "myclaudian.send": "Send to Craftian",
+  "myclaudian.send": "Send to Koda",
   "myclaudian.sending": "Sending…",
-  "myclaudian.sent": "Sent to Craftian",
-  "myclaudian.failed": "Craftian would not take the message. Is its chat view available?",
-  "myclaudian.unavailable": "Craftian is not installed or is too old for this.",
+  "myclaudian.sent": "Sent to Koda",
+  "myclaudian.failed": "Koda would not take the message. Is its chat view available?",
+  "myclaudian.unavailable": "Koda is not installed or is too old for this.",
   "myclaudian.source": "From Spark Memo journal, {{date}} {{time}}",
   "capture.menuDeleteMemo": "Delete memo",
   "capture.menuDeleteAudioOnlySingle": "Delete recording only (keep text)",
@@ -325,7 +325,7 @@ const en = {
   "preview.errorDecodeFailed": "Could not decode this image.",
   "preview.errorCanvasUnavailable": "Image conversion is unavailable.",
   "preview.errorEncodeFailed": "Could not convert this image to PNG.",
-  "myclaudian.sendError": "❌ Failed to send to Craftian: {{error}}"
+  "myclaudian.sendError": "❌ Failed to send to Koda: {{error}}"
 };
 
 export type TranslationKey = keyof typeof en;

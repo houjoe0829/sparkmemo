@@ -224,15 +224,15 @@ const dictionary: TranslationDictionary = {
   "capture.menuCopy": "コピー",
   "capture.menuSelectText": "テキストを選択",
   "capture.menuEdit": "編集",
-  "capture.menuSendToMyClaudian": "Craftian に送信",
-  "myclaudian.title": "Craftian に送信",
+  "capture.menuSendToMyClaudian": "Koda に送信",
+  "myclaudian.title": "Koda に送信",
   "myclaudian.memoLabel": "このメモ",
   "myclaudian.inputPlaceholder": "Claude に何をしてほしいですか？ そのまま送信することもできます。",
-  "myclaudian.send": "Craftian に送信",
+  "myclaudian.send": "Koda に送信",
   "myclaudian.sending": "送信中…",
-  "myclaudian.sent": "Craftian に送信しました",
-  "myclaudian.failed": "Craftian がメッセージを受け取れませんでした。チャット画面が利用可能か確認してください。",
-  "myclaudian.unavailable": "Craftian が未インストールか、バージョンが古いため利用できません。",
+  "myclaudian.sent": "Koda に送信しました",
+  "myclaudian.failed": "Koda がメッセージを受け取れませんでした。チャット画面が利用可能か確認してください。",
+  "myclaudian.unavailable": "Koda が未インストールか、バージョンが古いため利用できません。",
   "myclaudian.source": "Spark Memo の日記より、{{date}} {{time}}",
   "capture.menuDeleteMemo": "メモを削除",
   "capture.menuDeleteAudioOnlySingle": "録音のみ削除（テキストは残す）",
@@ -327,7 +327,7 @@ const dictionary: TranslationDictionary = {
   "preview.errorDecodeFailed": "この画像を読み込めませんでした。",
   "preview.errorCanvasUnavailable": "現在、画像を変換できません。",
   "preview.errorEncodeFailed": "この画像を PNG に変換できませんでした。",
-  "myclaudian.sendError": "❌ Craftian に送信できませんでした：{{error}}"
+  "myclaudian.sendError": "❌ Koda に送信できませんでした：{{error}}"
 };
 
 export default dictionary;

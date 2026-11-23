@@ -1760,7 +1760,7 @@ test('image preview failures use localized explanations and preserve external er
     }
   } finally { previewDecodeFails = false; previewCanvas = null; }
 });
-test('Craftian exceptions include a translated operation message and retain the original external detail', async () => {
+test('Koda exceptions include a translated operation message and retain the original external detail', async () => {
   const { SendToMyClaudianModal } = loaded.exports;
   for (const language of ['zh', 'zh-TW', 'en', 'ja']) {
     setLanguage(language); notices.length = 0;
