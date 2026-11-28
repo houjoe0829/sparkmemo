@@ -139,6 +139,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  contain: layout style;
   /* overflow-y:auto forces overflow-x to clip too. The day-header dot has a
      2px outer ring that would otherwise get clipped on the left edge, so we
      nudge the scroll box 4px into the root's left padding. */
@@ -248,6 +249,15 @@
   line-height: 1.55;
   padding: 0;
   box-sizing: border-box;
+}
+@supports (field-sizing: content) {
+  .jp-capture-input {
+    field-sizing: content;
+    min-height: 65px;
+  }
+  .is-mobile .jp-capture-input {
+    min-height: 71px;
+  }
 }
 .jp-capture-input.jp-capture-input.jp-capture-input {
   border: none;

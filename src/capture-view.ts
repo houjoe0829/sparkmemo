@@ -253,6 +253,10 @@ export class JournalCaptureView extends ItemView {
   private timelineEl!: HTMLElement;
   private sentinelEl!: HTMLElement;
   private textareaEl!: HTMLTextAreaElement;
+  private readonly usesNativeFieldSizing =
+    typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
+  private lastTextareaLength = 0;
+  private lastTextareaHeight = 0;
   /** Vault-wide tag list (frontmatter + inline `#tags`), sorted by usage. Rebuilt lazily; invalidated on metadata changes. */
   private tagCache: { tag: string; count: number; mtime: number }[] | null = null;
   private tagSuggestEl!: HTMLElement;
@@ -1415,7 +1419,7 @@ export class JournalCaptureView extends ItemView {
     });
     this.textareaEl.addEventListener('input', () => {
       this.refreshSubmitState();
-      this.autoResizeTextarea();
+      this.autoResizeTextarea(false);
       // Run synchronously (desktop / normal case) and again on the next tick.
       // On iOS software keyboards, `selectionStart` sometimes still points
       // *before* the just-inserted character when 'input' fires — the sync
@@ -1424,10 +1428,12 @@ export class JournalCaptureView extends ItemView {
       // the popup.
       this.updateTagSuggestions();
       this.updateMentionSuggestions();
-      window.setTimeout(() => {
-        this.updateTagSuggestions();
-        this.updateMentionSuggestions();
-      }, 0);
+      if (Platform.isMobile) {
+        window.setTimeout(() => {
+          this.updateTagSuggestions();
+          this.updateMentionSuggestions();
+        }, 0);
+      }
     });
     // Cursor moves (arrow keys, clicks) don't fire 'input' — re-check the
     // trigger so the popup follows the caret / closes when it leaves the tag.
@@ -1436,7 +1442,7 @@ export class JournalCaptureView extends ItemView {
       // Navigation/selection keys are handled (and preventDefault'd) on
       // keydown below when a popup is open — nothing left to do here.
       // Closing a suggestion on Escape must not immediately reopen it on keyup.
-      if (e.key === 'Escape') return;
+      if (e.key === 'Escape' || this.inputComposing) return;
       const navKey = ['ArrowUp', 'ArrowDown', 'Enter', 'Tab'].includes(e.key);
       if (!(this.tagSuggestRange && navKey)) this.updateTagSuggestions();
       if (!(this.mentionSuggestRange && navKey)) this.updateMentionSuggestions();
@@ -3583,14 +3589,32 @@ export class JournalCaptureView extends ItemView {
       || this.pendingAudio.length > 0
       || this.pendingFiles.length > 0;
     const disabled = !hasContent || this.isSubmitting || this.recordingBusy;
-    this.submitBtn.toggleClass('jp-capture-submit--disabled', disabled);
-    this.submitBtn.disabled = disabled;
+    if (this.submitBtn.disabled !== disabled) {
+      this.submitBtn.toggleClass('jp-capture-submit--disabled', disabled);
+      this.submitBtn.disabled = disabled;
+    }
   }
 
-  private autoResizeTextarea() {
-    this.textareaEl.setCssStyles({ height: 'auto' });
+  private autoResizeTextarea(allowShrink = true) {
+    if (this.usesNativeFieldSizing) return;
+    const len = this.textareaEl.value.length;
+    const prevLen = this.lastTextareaLength;
+    this.lastTextareaLength = len;
+    if (len === 0) {
+      if (this.lastTextareaHeight !== 0) {
+        this.textareaEl.setCssStyles({ height: '' });
+        this.lastTextareaHeight = 0;
+      }
+      return;
+    }
+    if ((allowShrink || len < prevLen) && this.lastTextareaHeight > 0) {
+      this.textareaEl.setCssStyles({ height: 'auto' });
+    }
     const next = Math.min(this.textareaEl.scrollHeight, 240);
-    this.textareaEl.setCssStyles({ height: `${next}px` });
+    if (next !== this.lastTextareaHeight) {
+      this.textareaEl.setCssStyles({ height: `${next}px` });
+      this.lastTextareaHeight = next;
+    }
   }
 
   // ── Tag ("#") suggestion popup ──────────────────────────────────────────
@@ -3758,10 +3782,11 @@ export class JournalCaptureView extends ItemView {
     const marker = createSpan();
     marker.textContent = '​';
     mirror.appendChild(marker);
-    activeDocument.body.appendChild(mirror);
+    const mirrorHost = ta.parentElement ?? activeDocument.body;
+    mirrorHost.appendChild(mirror);
     const markerTop = marker.offsetTop;
     const lineHeight = parseFloat(style.lineHeight) || marker.offsetHeight;
-    activeDocument.body.removeChild(mirror);
+    mirrorHost.removeChild(mirror);
 
     // inputWrapper (tagSuggestEl's offsetParent) shares its top-left with the
     // textarea, so the mirror's local offsets translate directly, minus the
@@ -3941,10 +3966,11 @@ export class JournalCaptureView extends ItemView {
     const marker = createSpan();
     marker.textContent = '​';
     mirror.appendChild(marker);
-    activeDocument.body.appendChild(mirror);
+    const mirrorHost = ta.parentElement ?? activeDocument.body;
+    mirrorHost.appendChild(mirror);
     const markerTop = marker.offsetTop;
     const lineHeight = parseFloat(style.lineHeight) || marker.offsetHeight;
-    activeDocument.body.removeChild(mirror);
+    mirrorHost.removeChild(mirror);
 
     this.mentionSuggestEl.style.left = `${ta.offsetLeft}px`;
     this.mentionSuggestEl.style.top = `${ta.offsetTop + markerTop + lineHeight - ta.scrollTop}px`;

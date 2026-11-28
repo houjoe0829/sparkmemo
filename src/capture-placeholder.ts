@@ -56,12 +56,16 @@ export class CapturePlaceholder {
     // Keep the same hint key when the plugin language changes.
     this.pool = this.phrases().filter(Boolean);
     const phrase = this.pool.length ? this.pool[this.index % this.pool.length] : '';
-    this.textarea.placeholder = phrase;
-    this.text.textContent = phrase;
-    const rect = this.textarea.getBoundingClientRect();
-    this.layer.hidden = !phrase || !!this.textarea.value || this.composing || !this.allowed()
+    if (this.textarea.placeholder !== phrase) this.textarea.placeholder = phrase;
+    if (this.text.textContent !== phrase) this.text.textContent = phrase;
+    let hidden = !phrase || !!this.textarea.value || this.composing || !this.allowed()
       || this.textarea.ownerDocument.activeElement === this.textarea || this.inView === false
-      || this.textarea.ownerDocument.visibilityState === 'hidden' || rect.width <= 0 || rect.height <= 0;
+      || this.textarea.ownerDocument.visibilityState === 'hidden';
+    if (!hidden) {
+      const rect = this.textarea.getBoundingClientRect();
+      hidden = rect.width <= 0 || rect.height <= 0;
+    }
+    if (this.layer.hidden !== hidden) this.layer.hidden = hidden;
   };
 
   dispose() {

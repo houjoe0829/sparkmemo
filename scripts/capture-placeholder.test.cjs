@@ -116,3 +116,47 @@ test('decorative hint CSS contains no blinking caret animation', () => {
   const css = fs.readFileSync('styles.css', 'utf8');
   assert.doesNotMatch(css, /jp-placeholder-caret|jp-capture-placeholder-caret/);
 });
+test('focused typing and IME skip layout reads and unchanged DOM writes', () => {
+  const f = fixture();
+  let rectCalls = 0, placeholderWrites = 0, textWrites = 0, hiddenWrites = 0;
+  let placeholderVal = f.textarea.placeholder;
+  let textVal = f.layer.children[0].textContent;
+  let hiddenVal = f.layer.hidden;
+  f.textarea.getBoundingClientRect = () => { rectCalls++; return { width: 320, height: 65 }; };
+  Object.defineProperty(f.textarea, 'placeholder', {
+    get: () => placeholderVal,
+    set: (v) => { placeholderWrites++; placeholderVal = v; },
+  });
+  Object.defineProperty(f.layer.children[0], 'textContent', {
+    get: () => textVal,
+    set: (v) => { textWrites++; textVal = v; },
+  });
+  Object.defineProperty(f.layer, 'hidden', {
+    get: () => hiddenVal,
+    set: (v) => { hiddenWrites++; hiddenVal = v; },
+  });
+
+  f.textarea.fire('focus');
+  assert.equal(rectCalls, 0);
+  assert.equal(hiddenVal, true);
+  assert.equal(hiddenWrites, 1);
+
+  f.textarea.fire('compositionstart');
+  for (const draft of ['w', 'wo', '我', 'wo', 'women', '我们']) {
+    f.textarea.value = draft;
+    f.textarea.fire('input');
+    f.controller.sync();
+  }
+  f.textarea.fire('compositionend');
+  assert.equal(rectCalls, 0);
+  assert.equal(placeholderWrites, 0);
+  assert.equal(textWrites, 0);
+  assert.equal(hiddenWrites, 1);
+
+  f.textarea.value = '';
+  f.textarea.fire('blur');
+  assert.equal(rectCalls, 1);
+  assert.equal(hiddenVal, false);
+  assert.equal(hiddenWrites, 2);
+  f.controller.dispose();
+});
