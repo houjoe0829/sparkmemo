@@ -147,7 +147,7 @@ test('plugin-generated errors reaching the UI use translation keys, not raw inte
     const source = fs.readFileSync(path.join(root, 'src', file), 'utf8');
     for (const key of keys) assert.ok(source.includes(`new Error(t('${key}'))`), `${file}: ${key}`);
   }
-  const source = fs.readFileSync(path.join(root, 'src/send-to-myclaudian-modal.ts'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'src/myclaudian-bridge.ts'), 'utf8');
   assert.ok(source.includes("notice(t('myclaudian.sendError', { error:"));
 });
 

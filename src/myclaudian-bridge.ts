@@ -1,34 +1,79 @@
-import type { App } from 'obsidian';
+import { type App, Platform } from 'obsidian';
+import { t } from './i18n';
+import { notice } from './notice';
 
-/** Plugin id of MyClaudian. Nothing else is accepted: the entry point exists to reach that one plugin. */
-const MYCLAUDIAN_ID = 'myclaudian';
+export interface MemoSeed {
+  /** `HH:MM` as written in the journal. */
+  timestamp: string;
+  /** `YYYY-MM-DD`. */
+  date: string;
+  /** Raw markdown body, without the `- HH:MM` prefix. */
+  text: string;
+  /**
+   * Vault-relative path of the daily note this memo lives in, or null when the day
+   * has no file behind it. Sent along so the conversation is recorded under that
+   * note's 「与此相关」 rather than floating free of where it came from.
+   */
+  notePath: string | null;
+}
 
 interface MyClaudianPlugin {
-  sendFromPlugin(input: {
+  openComposerWithContext(input: {
+    kind: 'memo';
+    date: string;
+    timestamp: string;
     text: string;
-    startNew?: boolean;
-    notePaths?: readonly string[];
+    notePath?: string;
   }): Promise<boolean>;
 }
 
 interface PluginRegistry {
-  plugins?: { plugins?: Record<string, unknown> };
+  enabledPlugins?: Set<string>;
+  plugins?: Record<string, unknown>;
 }
+
+const DESKTOP_PLUGIN_IDS = ['myclaudian'] as const;
+const MOBILE_PLUGIN_IDS = ['myclaudian-remote', 'myclaudian'] as const;
 
 /**
- * Resolve MyClaudian's plugin instance, or null when it is missing, disabled, or
- * predates `sendFromPlugin`. Duck-typing the method rather than trusting the id
- * alone also covers the version gap: an older MyClaudian is present but cannot be
- * sent to, and offering the entry point would just produce a dead menu item.
+ * Resolve Koda's plugin instance (desktop `myclaudian`, or mobile `myclaudian-remote`
+ * / `myclaudian`), or null when missing, disabled, or predating `openComposerWithContext`.
  */
 export function getMyClaudian(app: App): MyClaudianPlugin | null {
-  const registry = app as unknown as PluginRegistry;
-  const plugin = registry.plugins?.plugins?.[MYCLAUDIAN_ID] as Partial<MyClaudianPlugin> | undefined;
-  if (typeof plugin?.sendFromPlugin !== 'function') return null;
-  return plugin as MyClaudianPlugin;
+  const registry = (app as unknown as { plugins?: PluginRegistry }).plugins;
+  const ids = Platform.isMobile ? MOBILE_PLUGIN_IDS : DESKTOP_PLUGIN_IDS;
+  for (const id of ids) {
+    if (registry?.enabledPlugins && !registry.enabledPlugins.has(id)) continue;
+    const plugin = registry?.plugins?.[id] as Partial<MyClaudianPlugin> | undefined;
+    if (typeof plugin?.openComposerWithContext === 'function') {
+      return plugin as MyClaudianPlugin;
+    }
+  }
+  return null;
 }
 
-/** True when the "Send to MyClaudian" entry has somewhere to send to. */
+/** True when the "Send to Koda" entry has somewhere to open. */
 export function isMyClaudianAvailable(app: App): boolean {
   return getMyClaudian(app) !== null;
+}
+
+/** Open Koda's blank composer with the memo attached as a removable context chip. */
+export async function openMemoInMyClaudian(app: App, seed: MemoSeed): Promise<boolean> {
+  const plugin = getMyClaudian(app);
+  if (!plugin) {
+    notice(t('myclaudian.unavailable'));
+    return false;
+  }
+  try {
+    return await plugin.openComposerWithContext({
+      kind: 'memo',
+      date: seed.date,
+      timestamp: seed.timestamp,
+      text: seed.text,
+      ...(seed.notePath ? { notePath: seed.notePath } : {}),
+    });
+  } catch (error) {
+    notice(t('myclaudian.sendError', { error: error instanceof Error ? error.message : String(error) }));
+    return false;
+  }
 }

@@ -172,7 +172,7 @@ const obsidian = {
 const root = path.resolve(__dirname, '..');
 const output = (await esbuild.build({
   stdin: {
-    contents: `export * from './src/i18n'; export { SparkMemoSettingTab, FolderSuggestModal } from './src/settings-tab'; export { DEFAULT_SETTINGS } from './src/section'; export { default as SparkMemoPlugin } from './src/main'; export { JournalCaptureView, CalendarPickerModal, ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal, TagDeleteConfirmModal, ImagePreviewModal } from './src/capture-view'; export { SendToMyClaudianModal } from './src/send-to-myclaudian-modal';`,
+    contents: `export * from './src/i18n'; export { SparkMemoSettingTab, FolderSuggestModal } from './src/settings-tab'; export { DEFAULT_SETTINGS } from './src/section'; export { default as SparkMemoPlugin } from './src/main'; export { JournalCaptureView, CalendarPickerModal, ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal, TagDeleteConfirmModal, ImagePreviewModal } from './src/capture-view'; export { isMyClaudianAvailable, openMemoInMyClaudian } from './src/myclaudian-bridge';`,
     resolveDir: root,
   },
   bundle: true, write: false, platform: 'node', format: 'cjs',
@@ -942,7 +942,7 @@ test('bare link shortening retains the exact target and accessible address witho
 });
 test('all plugin-owned modal shells including fuzzy pickers opt into the scoped tooltip policy', () => {
   const { ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal,
-    TagDeleteConfirmModal, ImagePreviewModal, SendToMyClaudianModal, FolderSuggestModal } = loaded.exports;
+    TagDeleteConfirmModal, ImagePreviewModal, FolderSuggestModal } = loaded.exports;
   const moment = require('moment');
   const stub = obsidian.moment;
   try {
@@ -954,7 +954,6 @@ test('all plugin-owned modal shells including fuzzy pickers opt into the scoped 
       new TagDeleteConfirmModal({}, { tag: 'tag', hasChildren: false, ownCount: 1, totalCount: 1, onConfirm() {} }),
       new CalendarPickerModal({}, moment('2026-01-01'), async () => new Set(), () => {}),
       new ImagePreviewModal({}, 'blob:preview', 'A photo'),
-      new SendToMyClaudianModal({}, { text: 'Memo text', date: '2026-01-01', timestamp: '12:00', notePath: null }),
       new FolderSuggestModal({}, ['/', 'Photos'], () => {}),
     ];
     for (const modal of modals) assert.ok(modal.modalEl.classes.has('jp-no-tooltip'), modal.constructor.name);
@@ -1760,17 +1759,55 @@ test('image preview failures use localized explanations and preserve external er
     }
   } finally { previewDecodeFails = false; previewCanvas = null; }
 });
-test('Koda exceptions include a translated operation message and retain the original external detail', async () => {
-  const { SendToMyClaudianModal } = loaded.exports;
-  for (const language of ['zh', 'zh-TW', 'en', 'ja']) {
-    setLanguage(language); notices.length = 0;
-    const modal = new SendToMyClaudianModal({}, { text: '原始 Memo', date: '2026-01-01', timestamp: '12:00', notePath: null });
-    modal.app = { plugins: { plugins: { myclaudian: { async sendFromPlugin() { throw 'EXTERNAL_CRAFTIAN_FAILURE_422'; } } } } };
-    modal.inputEl = new Element('textarea'); modal.sendBtn = new Element('button');
-    await modal.send('指令正文不改');
-    assert.ok(notices.at(-1).includes(t('myclaudian.sendError', { error: 'EXTERNAL_CRAFTIAN_FAILURE_422' }).replace(/^❌\s*/, '')));
-    assert.ok(notices.at(-1).includes('EXTERNAL_CRAFTIAN_FAILURE_422'));
-    assert.equal(modal.sendBtn.disabled, false); assert.equal(modal.sendBtn.textContent, t('myclaudian.send'));
+test('Koda bridge supports desktop/mobile openComposerWithContext and retains translated error details', async () => {
+  const { isMyClaudianAvailable, openMemoInMyClaudian } = loaded.exports;
+  const seed = { text: '原始 Memo', date: '2026-01-01', timestamp: '12:00', notePath: 'Daily Note/2026-01-01.md' };
+
+  obsidian.Platform.isMobile = false;
+  try {
+    const desktopCalls = [];
+    const desktopApp = {
+      plugins: {
+        enabledPlugins: new Set(['myclaudian']),
+        plugins: { myclaudian: { async openComposerWithContext(payload) { desktopCalls.push(payload); return true; } } },
+      },
+    };
+    assert.equal(isMyClaudianAvailable(desktopApp), true);
+    assert.equal(await openMemoInMyClaudian(desktopApp, seed), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(desktopCalls)), [{
+      kind: 'memo',
+      date: '2026-01-01',
+      timestamp: '12:00',
+      text: '原始 Memo',
+      notePath: 'Daily Note/2026-01-01.md',
+    }]);
+
+    obsidian.Platform.isMobile = true;
+    const mobileCalls = [];
+    const mobileApp = {
+      plugins: {
+        enabledPlugins: new Set(['myclaudian-remote']),
+        plugins: { 'myclaudian-remote': { async openComposerWithContext(payload) { mobileCalls.push(payload); return true; } } },
+      },
+    };
+    assert.equal(isMyClaudianAvailable(mobileApp), true);
+    assert.equal(await openMemoInMyClaudian(mobileApp, { ...seed, notePath: null }), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(mobileCalls)), [{ kind: 'memo', date: '2026-01-01', timestamp: '12:00', text: '原始 Memo' }]);
+
+    notices.length = 0;
+    assert.equal(await openMemoInMyClaudian({ plugins: { enabledPlugins: new Set(), plugins: {} } }, seed), false);
+    assert.ok(notices.at(-1).includes(t('myclaudian.unavailable')));
+
+    obsidian.Platform.isMobile = false;
+    for (const language of ['zh', 'zh-TW', 'en', 'ja']) {
+      setLanguage(language); notices.length = 0;
+      const app = { plugins: { plugins: { myclaudian: { async openComposerWithContext() { throw 'EXTERNAL_CRAFTIAN_FAILURE_422'; } } } } };
+      assert.equal(await openMemoInMyClaudian(app, seed), false);
+      assert.ok(notices.at(-1).includes(t('myclaudian.sendError', { error: 'EXTERNAL_CRAFTIAN_FAILURE_422' }).replace(/^❌\s*/, '')));
+      assert.ok(notices.at(-1).includes('EXTERNAL_CRAFTIAN_FAILURE_422'));
+    }
+  } finally {
+    obsidian.Platform.isMobile = false;
   }
 });
 

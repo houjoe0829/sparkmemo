@@ -93,8 +93,7 @@ import { t, currentLocale } from './i18n';
 import type { TranslationKey } from './locales/en';
 import { LANGUAGE_PROFILES } from './languages';
 import { notice } from './notice';
-import { isMyClaudianAvailable } from './myclaudian-bridge';
-import { SendToMyClaudianModal } from './send-to-myclaudian-modal';
+import { isMyClaudianAvailable, openMemoInMyClaudian } from './myclaudian-bridge';
 
 export const CAPTURE_VIEW_TYPE = 'spark-memo-capture-view';
 
@@ -6145,11 +6144,9 @@ export class JournalCaptureView extends ItemView {
         }),
     );
 
-    // Only when the personal hook is on, the desktop MyClaudian is actually
-    // installed, and it is new enough to be sent to. Mobile has no MyClaudian at all.
+    // Only when the personal hook is on and Koda is installed/enabled on desktop or mobile.
     if (
       this.plugin.settings.sendToMyClaudianEnabled &&
-      Platform.isDesktopApp &&
       isMyClaudianAvailable(this.app)
     ) {
       menu.addItem(item =>
@@ -6157,12 +6154,12 @@ export class JournalCaptureView extends ItemView {
           .setTitle(t('capture.menuSendToMyClaudian'))
           .setIcon('message-circle')
           .onClick(() => {
-            new SendToMyClaudianModal(this.app, {
+            void openMemoInMyClaudian(this.app, {
               timestamp: entry.timestamp,
               date: day.date.format('YYYY-MM-DD'),
               text: entry.text,
               notePath: day.filePath,
-            }).open();
+            });
           }),
       );
     }
