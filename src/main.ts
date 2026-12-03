@@ -38,6 +38,7 @@ import {
   findSection,
   generateTimestamp,
   getTimestampRanges,
+  normalizeRecentTags,
 } from './section';
 import { CAPTURE_VIEW_TYPE, JournalCaptureView } from './capture-view';
 import { normalizeLanguage, setLanguage, t } from './i18n';
@@ -434,7 +435,13 @@ export default class SparkMemoPlugin extends Plugin {
       ? saved as Partial<SparkMemoSettings> : {};
     this.settings = { ...DEFAULT_SETTINGS, ...settings };
     this.settings.language = normalizeLanguage(this.settings.language);
+    this.settings.recentTags = normalizeRecentTags(this.settings.recentTags);
     setLanguage(this.settings.language);
+  }
+
+  /** Persists plugin settings without forcing editor decoration refreshes (for lightweight state like recent tags). */
+  async persistSettingsData() {
+    await this.saveData(this.settings);
   }
 
   async saveSettings() {

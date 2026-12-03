@@ -54,6 +54,12 @@ export interface SparkMemoSettings {
   /** Max long-edge size in pixels; images larger than this are downscaled. 0 disables resizing. */
   imageCompressionMaxSize: number;
   /**
+   * Recently used `#tag`s in most-recent-first order, recorded when memos are
+   * submitted or edited so `#` autocomplete reflects actual usage rather than
+   * backfilled EXIF entry timestamps.
+   */
+  recentTags: string[];
+  /**
    * Master switch for the "Send to MyClaudian" entry in the memo context menu.
    * Deliberately absent from the settings tab: this is a personal hook that only
    * works alongside a locally installed MyClaudian, so turning it on means editing
@@ -83,6 +89,7 @@ export const DEFAULT_SETTINGS: SparkMemoSettings = {
   imageCompressionEnabled: true,
   imageCompressionQuality: 0.8,
   imageCompressionMaxSize: 1920,
+  recentTags: [],
   sendToMyClaudianEnabled: false,
 };
 
@@ -890,4 +897,92 @@ export function updateEntryLocationName(
     return content.slice(0, section.from) + newSection + content.slice(section.to);
   }
   return content;
+}
+
+// ── Recently used tag helpers ──────────────────────────────────────────────
+
+export const MAX_RECENT_TAGS = 50;
+
+export function normalizeRecentTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const normalized = trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
+    if (normalized.length <= 1 || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+    if (out.length >= MAX_RECENT_TAGS) break;
+  }
+  return out;
+}
+
+export function recordRecentTags(
+  existing: readonly string[],
+  usedTags: readonly string[],
+  maxCount = MAX_RECENT_TAGS,
+): string[] {
+  if (usedTags.length === 0) return [...existing];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of usedTags) {
+    const normalized = raw.startsWith('#') ? raw : `#${raw}`;
+    if (normalized.length <= 1 || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+    if (out.length >= maxCount) return out;
+  }
+  for (const tag of existing) {
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= maxCount) break;
+  }
+  return out;
+}
+
+export function rewriteRecentTags(
+  existing: readonly string[],
+  mapTag: (tag: string) => string | null,
+  maxCount = MAX_RECENT_TAGS,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const tag of existing) {
+    const mapped = mapTag(tag);
+    if (!mapped) continue;
+    const normalized = mapped.startsWith('#') ? mapped : `#${mapped}`;
+    if (normalized.length <= 1 || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+    if (out.length >= maxCount) break;
+  }
+  return out;
+}
+
+export function rankEmptyQueryTagSuggestions(
+  recentTags: readonly string[],
+  fallbackTags: readonly string[],
+  validTags: ReadonlySet<string> | null,
+  limit = 8,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const tag of recentTags) {
+    if (validTags && !validTags.has(tag)) continue;
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= limit) return out;
+  }
+  for (const tag of fallbackTags) {
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= limit) break;
+  }
+  return out;
 }

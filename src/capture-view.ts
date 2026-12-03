@@ -54,8 +54,11 @@ import {
   generateTimestamp,
   isContinuationLine,
   parseJournalEntries,
+  rankEmptyQueryTagSuggestions,
+  recordRecentTags,
   removeAudioEmbedsFromEntry,
   replaceEntryTextInSection,
+  rewriteRecentTags,
   rewriteTagsInSection,
   splitMarkdownBlocks,
   stripAttachmentEmbeds,
@@ -161,6 +164,7 @@ export class JournalCaptureView extends ItemView {
   private zenCloseBtn: HTMLButtonElement | null = null;
   /** Serialize rapid toggles so the last choice is the last persisted write. */
   private zenSaveQueue: Promise<void> = Promise.resolve();
+  private recentTagsSaveQueue: Promise<void> = Promise.resolve();
   private capturePaneEl!: HTMLElement;
   private statsPaneEl!: HTMLElement;
   private captureTabBtn!: HTMLButtonElement;
@@ -3681,28 +3685,39 @@ export class JournalCaptureView extends ItemView {
     const q = query.toLowerCase();
     let matches: string[];
     if (q.length === 0) {
-      // Sort by "last touched" — the max of (a) the memo entry's stated
-      // timestamp if the tag browser has been opened and built its index, and
-      // (b) the file's mtime. The max handles backfilled entries: if the
-      // entry says "09:00 yesterday" but you actually typed it today, mtime
-      // wins and the tag still surfaces as recent. Tags with no signal
-      // (mtime = 0) fall back to count-based order via the tiebreakers.
+      // Prioritize tags by actual recent usage recorded when memos are
+      // submitted or edited (so backfilled EXIF photo dates don't bury
+      // tags the user just typed). Any remaining slots fall back to the
+      // existing timeline-recency / usage-frequency order.
       const agg = this.tagAggIndex;
       if (agg && agg.size > 0) {
-        matches = [...agg.entries()]
+        const fallbackTags = [...agg.entries()]
           .map(([tag, data]) => ({ tag, count: data.count, lastTs: data.lastTs }))
           .sort((a, b) => b.lastTs - a.lastTs || b.count - a.count || a.tag.localeCompare(b.tag))
-          .slice(0, 8)
           .map(t => t.tag);
+        const validTags = new Set<string>(agg.keys());
+        for (const item of all) validTags.add(item.tag);
+        matches = rankEmptyQueryTagSuggestions(
+          this.plugin.settings.recentTags ?? [],
+          fallbackTags,
+          validTags,
+          8,
+        );
       } else {
         // Index not built yet (first open, or a vault write just invalidated
-        // it) — kick off the scan and fall back to frequency order for now.
+        // it) — kick off the scan, trust recorded recentTags while metadata
+        // catches up, and fall back to frequency order for remaining slots.
         void this.loadTagIndex();
-        matches = all
+        const fallbackTags = all
           .slice()
           .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
-          .slice(0, 8)
           .map(t => t.tag);
+        matches = rankEmptyQueryTagSuggestions(
+          this.plugin.settings.recentTags ?? [],
+          fallbackTags,
+          null,
+          8,
+        );
       }
     } else {
       // Rank so that, for nested tags, matching the leaf segment (e.g. typing
@@ -3736,6 +3751,32 @@ export class JournalCaptureView extends ItemView {
     this.tagSuggestIndex = 0;
     this.renderTagSuggestList();
     this.positionTagSuggest(start);
+  }
+
+  private rememberUsedTags(usedTags: readonly string[]) {
+    if (usedTags.length === 0) return;
+    const prev = this.plugin.settings.recentTags ?? [];
+    const next = recordRecentTags(prev, usedTags);
+    if (next.length === prev.length && next.every((tag, idx) => tag === prev[idx])) return;
+    this.plugin.settings.recentTags = next;
+    this.recentTagsSaveQueue = this.recentTagsSaveQueue
+      .then(() => this.plugin.persistSettingsData?.())
+      .catch(err => {
+        console.error('[Spark Memo] save recent tags failed', err);
+      });
+  }
+
+  private syncRewrittenRecentTags(mapTag: (tag: string) => string | null) {
+    const prev = this.plugin.settings.recentTags ?? [];
+    if (prev.length === 0) return;
+    const next = rewriteRecentTags(prev, mapTag);
+    if (next.length === prev.length && next.every((tag, idx) => tag === prev[idx])) return;
+    this.plugin.settings.recentTags = next;
+    this.recentTagsSaveQueue = this.recentTagsSaveQueue
+      .then(() => this.plugin.persistSettingsData?.())
+      .catch(err => {
+        console.error('[Spark Memo] sync rewritten recent tags failed', err);
+      });
   }
 
   private renderTagSuggestList() {
@@ -5171,6 +5212,7 @@ export class JournalCaptureView extends ItemView {
         notice(t('tag.manage.noChanges'));
         return;
       }
+      this.syncRewrittenRecentTags(mapTag);
       this.tagAggIndex = null;
       this.tagCache = null;
       await this.ensureTagIndexAndRenderList();
@@ -6402,8 +6444,12 @@ export class JournalCaptureView extends ItemView {
 
     try {
       if (this.editingEntry) {
+        const previousTags = new Set(extractEntryTags(this.editingEntry.entry?.text ?? ''));
         const ok = await this.updateEditedEntry(raw, this.editingEntry);
         if (!ok) return;
+
+        const addedTags = extractEntryTags(text).filter(tag => !previousTags.has(tag));
+        this.rememberUsedTags(addedTags);
 
         this.editingEntry = null;
         this.textareaEl.value = '';
@@ -6435,6 +6481,8 @@ export class JournalCaptureView extends ItemView {
         targetDate,
       );
       if (!ok) return;
+
+      this.rememberUsedTags(extractEntryTags(text));
 
       const writtenDay = (targetDate ?? createMoment()).clone().startOf('day');
       // Flag the new entry so the next renderDayContent pass scrolls to it
