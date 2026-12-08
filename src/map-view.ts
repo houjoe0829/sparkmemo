@@ -11,7 +11,12 @@
  * reasoned about (and tested) on their own.
  */
 
-import { WORLD_W, VIEW_TOP, VIEW_H } from './land-data';
+import { WORLD_W, VIEW_TOP, VIEW_H, LAKES_PATH } from './land-data';
+
+/** Zoom bounds and the threshold at which extra map details (lakes & place labels) appear. */
+export const MAP_MIN_ZOOM = 1;
+export const MAP_MAX_ZOOM = 6;
+export const MAP_DETAIL_ZOOM = 1.8;
 
 /** Latitude band the viewBox covers — south of this is empty ocean and ice. */
 export const LAT_TOP = 78;
@@ -199,4 +204,78 @@ export function pickCenterLon<T>(clusters: Array<MapCluster<T>>, now?: Date): nu
   return best.longitude;
 }
 
-export { WORLD_W, VIEW_TOP, VIEW_H };
+/** Pick the most frequent non-placeholder place name inside a cluster. */
+export function pickClusterLabelName<T>(
+  items: readonly T[],
+  getName: (item: T) => string,
+  ignoredNames?: ReadonlySet<string>,
+): string | null {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const raw = getName(item).trim();
+    if (!raw || ignoredNames?.has(raw)) continue;
+    counts.set(raw, (counts.get(raw) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestCount = 0;
+  for (const [name, count] of counts) {
+    if (count > bestCount) {
+      best = name;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+/** Rough screen-pixel width estimate for a short place label (10px font). */
+function estimateLabelWidthPx(text: string): number {
+  let width = 8;
+  for (const ch of text) {
+    width += ch.charCodeAt(0) > 0x2e7f ? 10.5 : 6.2;
+  }
+  return width;
+}
+
+/**
+ * Select a non-overlapping subset of cluster labels in screen space, preferring
+ * clusters with the most entries so dense regions stay legible when zoomed in.
+ */
+export function pickClusterLabels<T>(
+  clusters: readonly MapCluster<T>[],
+  unitPerPx: number,
+  getLabel: (cluster: MapCluster<T>) => string | null,
+): Map<MapCluster<T>, string> {
+  const result = new Map<MapCluster<T>, string>();
+  if (unitPerPx <= 0) return result;
+  const worldPx = WORLD_W / unitPerPx;
+  const placed: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+  const ordered = [...clusters].sort((a, b) => b.count - a.count);
+
+  for (const cluster of ordered) {
+    const label = getLabel(cluster);
+    if (!label) continue;
+    const cx = cluster.x / unitPerPx;
+    const cy = cluster.y / unitPerPx;
+    const r = dotRadius(cluster.count);
+    const w = estimateLabelWidthPx(label);
+    const h = 15;
+    const x1 = cx - w / 2;
+    const x2 = cx + w / 2;
+    const y1 = cy + r + 3;
+    const y2 = y1 + h;
+
+    const overlaps = placed.some((box) => {
+      if (y2 <= box.y1 || y1 >= box.y2) return false;
+      // Check direct overlap and wrapped overlap across the antimeridian.
+      return !(x2 <= box.x1 || x1 >= box.x2)
+        || !(x2 + worldPx <= box.x1 || x1 + worldPx >= box.x2)
+        || !(x2 - worldPx <= box.x1 || x1 - worldPx >= box.x2);
+    });
+    if (overlaps) continue;
+    placed.push({ x1, y1, x2, y2 });
+    result.set(cluster, label);
+  }
+  return result;
+}
+
+export { WORLD_W, VIEW_TOP, VIEW_H, LAKES_PATH };

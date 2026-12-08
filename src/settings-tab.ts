@@ -93,17 +93,17 @@ export class SparkMemoSettingTab extends PluginSettingTab {
           });
       })
       .addButton(btn => {
+        btn.buttonEl.addClass('jp-settings-folder-btn');
         btn.buttonEl.setAttribute('aria-label', t('settings.folderPicker.tooltip'));
-        btn
-          .setButtonText('📁')
-          .onClick(() => {
-            const modal = this.createFolderSuggestModal((path: string) => {
-              this.plugin.settings[key] = path;
-              void this.plugin.saveSettings();
-              textComp?.setValue(path);
-            });
-            modal.open();
+        setIcon(btn.buttonEl, 'folder-open');
+        btn.onClick(() => {
+          const modal = this.createFolderSuggestModal((path: string) => {
+            this.plugin.settings[key] = path;
+            void this.plugin.saveSettings();
+            textComp?.setValue(path);
           });
+          modal.open();
+        });
       });
   }
 
@@ -460,6 +460,15 @@ export class SparkMemoSettingTab extends PluginSettingTab {
   }
 
   private renderImageProcessing(containerEl: HTMLElement): void {
+    let qualitySetting: Setting | null = null;
+    let maxSizeSetting: Setting | null = null;
+    const syncCompressionDisabled = (enabled: boolean) => {
+      qualitySetting?.setDisabled?.(!enabled);
+      qualitySetting?.settingEl.toggleClass('jp-settings-row-disabled', !enabled);
+      maxSizeSetting?.setDisabled?.(!enabled);
+      maxSizeSetting?.settingEl.toggleClass('jp-settings-row-disabled', !enabled);
+    };
+
     new Setting(containerEl)
       .setName(t('settings.imageCompression.name'))
       .setDesc(t('settings.imageCompression.desc'))
@@ -468,24 +477,30 @@ export class SparkMemoSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.imageCompressionEnabled)
           .onChange(async value => {
             this.plugin.settings.imageCompressionEnabled = value;
+            syncCompressionDisabled(value);
             await this.plugin.saveSettings();
           }),
       );
 
-    new Setting(containerEl)
+    qualitySetting = new Setting(containerEl)
       .setName(t('settings.compressionQuality.name'))
-      .setDesc(t('settings.compressionQuality.desc'))
-      .addSlider(slider =>
-        slider
-          .setLimits(0.1, 1, 0.05)
-          .setValue(this.plugin.settings.imageCompressionQuality)
-          .onChange(async value => {
-            this.plugin.settings.imageCompressionQuality = value;
-            await this.plugin.saveSettings();
-          }),
-      );
+      .setDesc(t('settings.compressionQuality.desc'));
+    const qualityValueEl = qualitySetting.controlEl.createSpan({
+      cls: 'jp-settings-slider-value',
+      text: `${Math.round(this.plugin.settings.imageCompressionQuality * 100)}%`,
+    });
+    qualitySetting.addSlider(slider =>
+      slider
+        .setLimits(0.1, 1, 0.05)
+        .setValue(this.plugin.settings.imageCompressionQuality)
+        .onChange(async value => {
+          qualityValueEl.setText(`${Math.round(value * 100)}%`);
+          this.plugin.settings.imageCompressionQuality = value;
+          await this.plugin.saveSettings();
+        }),
+    );
 
-    new Setting(containerEl)
+    maxSizeSetting = new Setting(containerEl)
       .setName(t('settings.compressionMaxSize.name'))
       .setDesc(t('settings.compressionMaxSize.desc'))
       .addText(text =>
@@ -498,6 +513,8 @@ export class SparkMemoSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           }),
       );
+
+    syncCompressionDisabled(this.plugin.settings.imageCompressionEnabled);
 
     new Setting(containerEl)
       .setName(t('settings.imageTimeCheck.name'))

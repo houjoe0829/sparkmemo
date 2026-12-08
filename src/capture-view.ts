@@ -66,6 +66,10 @@ import {
 } from './section';
 import {
   CLUSTER_RADIUS_PX,
+  LAKES_PATH,
+  MAP_DETAIL_ZOOM,
+  MAP_MAX_ZOOM,
+  MAP_MIN_ZOOM,
   VIEW_H,
   VIEW_TOP,
   WORLD_ASPECT,
@@ -75,6 +79,8 @@ import {
   dotRadius,
   hoverRadius,
   pickCenterLon,
+  pickClusterLabelName,
+  pickClusterLabels,
 } from './map-view';
 import { LAND_PATH } from './land-data';
 import { ZenBackdrop, ZenLocation, runZenTransition } from './zen-presentation';
@@ -195,6 +201,7 @@ export class JournalCaptureView extends ItemView {
   private searchInputEl!: HTMLInputElement;
   private randomMemoBtn!: HTMLButtonElement;
   private searchActive = false;
+  private searchComposing = false;
   private searchDebounceTimer: number | null = null;
   private searchQuery = '';
   private searchVersion = 0;
@@ -213,6 +220,7 @@ export class JournalCaptureView extends ItemView {
     { count: number; lastTs: number; entries: Array<LocatedEntry> }
   > | null = null;
   private locationLoading = false;
+  private locationLoadPromise: Promise<void> | null = null;
   /** Non-null while viewing a single city's memo list; null while viewing the city list. */
   private selectedLocationCity: string | null = null;
   /** Which of the two top-level location views is showing. Drill-downs sit on top of it. */
@@ -229,8 +237,14 @@ export class JournalCaptureView extends ItemView {
   private locationMapBtn!: HTMLButtonElement;
   /** Where the current drill-down was opened from, so Back returns to the right place. */
   private locationDrillSource: 'list' | 'map' = 'list';
-  /** Horizontal scroll offset of the map, remembered across drill-downs. */
+  /** Zoom & scroll state of the map, remembered across drill-downs. */
+  private mapZoom = MAP_MIN_ZOOM;
   private mapScrollLeft: number | null = null;
+  private mapScrollTop = 0;
+  /** Vertical scroll offset of the city list, remembered across drill-downs. */
+  private locationListScrollTop = 0;
+  /** Vertical scroll offset of the tag list, remembered across drill-downs. */
+  private tagListScrollTop = 0;
   private mapResizeObserver: ResizeObserver | null = null;
   private mapResizeTimer: number | null = null;
 
@@ -332,7 +346,12 @@ export class JournalCaptureView extends ItemView {
    * while reverse geocoding is in flight. Cleared once the pending images
    * are empty or the entry is submitted.
    */
-  private pendingLocation: { latitude: number; longitude: number; name: string | null } | null = null;
+  private pendingLocation: {
+    latitude: number;
+    longitude: number;
+    name: string | null;
+    source?: 'exif' | 'manual' | 'existing';
+  } | null = null;
   /**
    * Detected capture-time/GPS metadata that the user declined or dismissed
    * (e.g. an accidental click while several photos were still being
@@ -367,6 +386,12 @@ export class JournalCaptureView extends ItemView {
    */
   private editingEntry: { day: DaySection; entry: JournalEntry } | null = null;
   private editingPillEl!: HTMLElement;
+  /** Paths of attachments loaded from an existing entry during edit — never trashed when removed from the composer. */
+  private existingEditAttachmentPaths = new Set<string>();
+  /** Snapshot of composer content when entering edit mode, used to detect unsaved edits. */
+  private editInitialSnapshot: string | null = null;
+  private static readonly DRAFT_STORAGE_KEY = 'spark-memo-capture-draft';
+  private draftSaveTimer: number | null = null;
   /**
    * Marks the entry (identified by day + timestamp) that was just written by
    * `handleSubmit`. On the next `renderDayContent` pass, the matching row
@@ -502,6 +527,7 @@ export class JournalCaptureView extends ItemView {
     this.registerDomEvent(this.inputCardEl, 'pointerenter', () => root.addClass('jp-capture-card-hovered'));
     this.registerDomEvent(this.inputCardEl, 'pointerleave', () => root.removeClass('jp-capture-card-hovered'));
     this.setupCapturePlaceholder();
+    this.restoreSavedDraft();
     this.buildTimeline(this.capturePaneEl);
     this.buildZenExitButton(root as HTMLElement);
     // Apply before the first async render so a remembered Zen view never flashes the tabs.
@@ -632,6 +658,13 @@ export class JournalCaptureView extends ItemView {
       this.intersectionObs.disconnect();
       this.intersectionObs = null;
     }
+    if (typeof this.draftSaveTimer === 'number') {
+      window.clearTimeout(this.draftSaveTimer);
+      this.draftSaveTimer = null;
+    }
+    if (!this.editingEntry && this.textareaEl) {
+      this.writeSavedDraft(this.textareaEl.value);
+    }
     this.teardownMobileToolbarAutoHide();
     this.disposeDays();
     this.containerEl.children[1].empty();
@@ -693,15 +726,29 @@ export class JournalCaptureView extends ItemView {
       cls: 'jp-search-input',
       attr: { placeholder: t('search.searchJournalPlaceholder'), type: 'text' },
     });
-    this.searchInputEl.addEventListener('input', () => {
-      const q = this.searchInputEl.value;
+    const scheduleSearch = () => {
+      const q = this.searchInputEl.value.trim();
       this.searchQuery = q;
       if (this.searchDebounceTimer !== null) window.clearTimeout(this.searchDebounceTimer);
       this.searchDebounceTimer = window.setTimeout(() => {
         this.searchDebounceTimer = null;
-        void this.runSearch(q.trim());
+        void this.runSearch(this.searchQuery);
       }, 300);
       this.updateSearchActionBtn();
+    };
+    this.searchInputEl.addEventListener('compositionstart', () => {
+      this.searchComposing = true;
+    });
+    this.searchInputEl.addEventListener('compositionend', () => {
+      this.searchComposing = false;
+      scheduleSearch();
+    });
+    this.searchInputEl.addEventListener('input', () => {
+      if (this.searchComposing) {
+        this.updateSearchActionBtn();
+        return;
+      }
+      scheduleSearch();
     });
 
     this.randomMemoBtn = this.searchBarEl.createEl('button', {
@@ -807,6 +854,10 @@ export class JournalCaptureView extends ItemView {
   private switchTab(tab: 'capture' | 'stats' | 'search' | 'location' | 'tag') {
     if (this.zenMode && tab !== 'capture') return;
     if (this.currentTab === tab) return;
+    if (this.recordingBusy) {
+      notice(t('notice.stopRecordingFirst'));
+      return;
+    }
     const prevTab = this.currentTab;
     this.currentTab = tab;
     // Any navigation other than "into the tag tab" drops the remembered origin.
@@ -829,6 +880,8 @@ export class JournalCaptureView extends ItemView {
       this.searchActive = true;
 
       if (prevTab !== 'search') {
+        this.searchInputEl.value = this.searchQuery;
+        this.updateSearchActionBtn();
         if (this.searchQuery.length === 0) {
           this.disposeDays();
           this.timelineEl.empty();
@@ -836,9 +889,9 @@ export class JournalCaptureView extends ItemView {
           this.searchFileQueue = [];
           this.searchCursor = 0;
           void this.showRandomMemo();
+        } else {
+          void this.runSearch(this.searchQuery);
         }
-        this.searchInputEl.value = this.searchQuery;
-        this.updateSearchActionBtn();
         window.setTimeout(() => this.searchInputEl.focus(), 50);
       }
     } else if (tab === 'capture') {
@@ -879,7 +932,9 @@ export class JournalCaptureView extends ItemView {
         this.locationDrilled = false;
         this.locationBackBtn.classList.add('is-hidden');
         this.locationViewToggleEl.show();
+        this.mapZoom = MAP_MIN_ZOOM;
         this.mapScrollLeft = null;
+        this.mapScrollTop = 0;
         this.locationTitleEl.setText(t('location.all'));
         void this.loadLocationIndex().then(() => {
           // Bail if the user already navigated away or picked a city while scanning
@@ -1453,6 +1508,7 @@ export class JournalCaptureView extends ItemView {
     this.textareaEl.addEventListener('input', () => {
       this.refreshSubmitState();
       this.autoResizeTextarea(false);
+      this.scheduleDraftSave();
       // Run synchronously (desktop / normal case) and again on the next tick.
       // On iOS software keyboards, `selectionStart` sometimes still points
       // *before* the just-inserted character when 'input' fires — the sync
@@ -2464,20 +2520,29 @@ export class JournalCaptureView extends ItemView {
           attr: { 'aria-label': t('capture.removeImage') },
         });
         setIcon(removeBtn, 'x');
-        removeBtn.addEventListener('click', () => {
+        removeBtn.addEventListener('click', () => this.runAttachmentAction(async () => {
           this.pendingImages = this.pendingImages.filter(f => f !== file);
           this.renderAttachmentList();
           this.refreshSubmitState();
           if (this.pendingImages.length === 0) {
             this.pendingCaptureOverride = null;
-            this.pendingLocation = null;
             this.pendingMetadataHint = null;
             this.lastAppliedMetadata = null;
             this.renderCaptureTimePill();
-            this.renderLocationPill();
             this.renderMetadataHintPill();
+            if (this.pendingLocation?.source === 'exif') {
+              this.pendingLocation = null;
+              this.renderLocationPill();
+            }
           }
-        });
+          if (!this.existingEditAttachmentPaths.has(file.path)) {
+            try {
+              await this.app.fileManager.trashFile(file);
+            } catch (err) {
+              console.error('[Spark Memo] trash pending image failed', err);
+            }
+          }
+        }));
       });
     }
 
@@ -2495,10 +2560,12 @@ export class JournalCaptureView extends ItemView {
         this.pendingAudio = this.pendingAudio.filter(a => a !== audio);
         this.renderAttachmentList();
         this.refreshSubmitState();
-        try {
-          await this.app.fileManager.trashFile(audio.file);
-        } catch (err) {
-          console.error('[Spark Memo] trash pending audio failed', err);
+        if (!this.existingEditAttachmentPaths.has(audio.file.path)) {
+          try {
+            await this.app.fileManager.trashFile(audio.file);
+          } catch (err) {
+            console.error('[Spark Memo] trash pending audio failed', err);
+          }
         }
       }));
     }
@@ -2528,10 +2595,12 @@ export class JournalCaptureView extends ItemView {
         this.pendingFiles = this.pendingFiles.filter(f => f !== file);
         this.renderAttachmentList();
         this.refreshSubmitState();
-        try {
-          await this.app.fileManager.trashFile(file);
-        } catch (err) {
-          console.error('[Spark Memo] trash pending file failed', err);
+        if (!this.existingEditAttachmentPaths.has(file.path)) {
+          try {
+            await this.app.fileManager.trashFile(file);
+          } catch (err) {
+            console.error('[Spark Memo] trash pending file failed', err);
+          }
         }
       }));
     }
@@ -2721,7 +2790,7 @@ export class JournalCaptureView extends ItemView {
       });
       const latitude = pos.coords.latitude;
       const longitude = pos.coords.longitude;
-      this.pendingLocation = { latitude, longitude, name: null };
+      this.pendingLocation = { latitude, longitude, name: null, source: 'manual' };
       this.renderLocationPill();
       const name = await reverseGeocodeCity(latitude, longitude);
       if (
@@ -2740,7 +2809,7 @@ export class JournalCaptureView extends ItemView {
       notice(t('notice.geolocationFailed', { error: msg }));
     } finally {
       btn.removeClass('is-loading');
-      btn.disabled = false;
+      btn.disabled = !!this.pendingLocation;
     }
   }
 
@@ -2779,7 +2848,83 @@ export class JournalCaptureView extends ItemView {
       attr: { 'aria-label': t('capture.cancelEdit') },
     });
     setIcon(clearBtn, 'x');
-    clearBtn.addEventListener('click', () => this.cancelEdit());
+    clearBtn.addEventListener('click', () => { void this.requestCancelEdit(); });
+  }
+
+  private scheduleDraftSave(): void {
+    if (this.editingEntry) return;
+    if (this.draftSaveTimer !== null) window.clearTimeout(this.draftSaveTimer);
+    this.draftSaveTimer = window.setTimeout(() => {
+      this.draftSaveTimer = null;
+      if (!this.editingEntry) this.writeSavedDraft(this.textareaEl.value);
+    }, 300);
+  }
+
+  private writeSavedDraft(text: string): void {
+    try {
+      if (text.trim().length > 0) {
+        window.localStorage.setItem(JournalCaptureView.DRAFT_STORAGE_KEY, text);
+      } else {
+        window.localStorage.removeItem(JournalCaptureView.DRAFT_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota or private-mode errors.
+    }
+  }
+
+  private clearSavedDraft(): void {
+    if (typeof this.draftSaveTimer === 'number') {
+      window.clearTimeout(this.draftSaveTimer);
+      this.draftSaveTimer = null;
+    }
+    try {
+      window.localStorage.removeItem(JournalCaptureView.DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  private restoreSavedDraft(): void {
+    try {
+      const saved = window.localStorage.getItem(JournalCaptureView.DRAFT_STORAGE_KEY);
+      if (!saved || saved.trim().length === 0) return;
+      this.textareaEl.value = saved;
+      this.capturePlaceholder?.sync();
+      this.autoResizeTextarea();
+      this.refreshSubmitState();
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  private getComposerSnapshot(): string {
+    return JSON.stringify({
+      text: this.textareaEl.value,
+      images: this.pendingImages.map(f => f.path),
+      audio: this.pendingAudio.map(a => a.file.path),
+      files: this.pendingFiles.map(f => f.path),
+      location: this.pendingLocation
+        ? `${this.pendingLocation.latitude.toFixed(6)},${this.pendingLocation.longitude.toFixed(6)},${this.pendingLocation.name ?? ''}`
+        : null,
+    });
+  }
+
+  private hasUnsavedComposerContent(): boolean {
+    if (this.editingEntry) {
+      return this.editInitialSnapshot !== null && this.getComposerSnapshot() !== this.editInitialSnapshot;
+    }
+    return this.textareaEl.value.trim().length > 0
+      || this.pendingImages.length > 0
+      || this.pendingAudio.length > 0
+      || this.pendingFiles.length > 0
+      || this.pendingLocation !== null;
+  }
+
+  private confirmDiscardIfDirty(): Promise<boolean> {
+    if (!this.hasUnsavedComposerContent()) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      new DiscardConfirmModal(this.app, resolve).open();
+    });
   }
 
   /**
@@ -2796,8 +2941,22 @@ export class JournalCaptureView extends ItemView {
    * save, so this round-trips cleanly.
    */
   private async startEdit(day: DaySection, entry: JournalEntry): Promise<void> {
+    if (
+      this.editingEntry
+      && this.editingEntry.day.filePath === day.filePath
+      && this.editingEntry.entry.lineIndex === entry.lineIndex
+    ) {
+      if (this.currentTab !== 'capture') this.switchTab('capture');
+      this.textareaEl.focus();
+      return;
+    }
+    if (!(await this.confirmDiscardIfDirty())) return;
+    if (!this.editingEntry) this.clearSavedDraft();
+
     if (this.currentTab !== 'capture') this.switchTab('capture');
     this.editingEntry = { day, entry };
+    this.existingEditAttachmentPaths.clear();
+    this.editInitialSnapshot = null;
     // The metadata hint pill is new-entry-only — an edit shouldn't offer to
     // apply a *different* photo batch's leftover time/location.
     this.pendingMetadataHint = null;
@@ -2815,18 +2974,20 @@ export class JournalCaptureView extends ItemView {
 
     this.textareaEl.value = stripAttachmentEmbeds(textWithoutLocation);
     this.pendingLocation = location
-      ? { latitude: location.latitude, longitude: location.longitude, name: location.name }
+      ? { latitude: location.latitude, longitude: location.longitude, name: location.name, source: 'existing' }
       : null;
 
     const imageFiles = imagePaths
       .map(p => this.app.vault.getAbstractFileByPath(p))
       .filter((f): f is TFile => f instanceof TFile);
     this.pendingImages = imageFiles;
+    imageFiles.forEach(f => this.existingEditAttachmentPaths.add(f.path));
 
     const fileAttachments = filePaths
       .map(p => this.app.vault.getAbstractFileByPath(p))
       .filter((f): f is TFile => f instanceof TFile);
     this.pendingFiles = fileAttachments;
+    fileAttachments.forEach(f => this.existingEditAttachmentPaths.add(f.path));
 
     this.pendingAudio = [];
     const audioFile = audioPaths
@@ -2838,6 +2999,7 @@ export class JournalCaptureView extends ItemView {
       // while we were probing the audio file's duration.
       if (this.editingEntry?.entry !== entry) return;
       this.pendingAudio = [{ file: audioFile, duration }];
+      this.existingEditAttachmentPaths.add(audioFile.path);
     }
 
     const missingCount = (audioPaths.length - (audioFile ? 1 : 0))
@@ -2847,6 +3009,7 @@ export class JournalCaptureView extends ItemView {
       notice(t('notice.attachmentsMissing', { count: String(missingCount) }));
     }
 
+    this.editInitialSnapshot = this.getComposerSnapshot();
     this.textareaEl.focus();
     this.autoResizeTextarea();
     this.renderAttachmentList();
@@ -2858,9 +3021,17 @@ export class JournalCaptureView extends ItemView {
     this.timelineScrollEl.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  /** Prompts before discarding unsaved edits, then cancels edit mode. */
+  private async requestCancelEdit(): Promise<void> {
+    if (!(await this.confirmDiscardIfDirty())) return;
+    this.cancelEdit();
+  }
+
   /** Discards the in-progress edit and clears the input box + attachments. */
-  private cancelEdit() {
+  private cancelEdit(): void {
     this.editingEntry = null;
+    this.existingEditAttachmentPaths.clear();
+    this.editInitialSnapshot = null;
     this.textareaEl.value = '';
     this.capturePlaceholder?.sync();
     this.pendingImages = [];
@@ -3173,7 +3344,7 @@ export class JournalCaptureView extends ItemView {
       // Use `result.location.name`, not any locally-resolved name — the user
       // may have hit "重试" in the modal and gotten a name after all.
       const finalName = result.location?.name ?? null;
-      this.pendingLocation = { latitude: gpsCoord.latitude, longitude: gpsCoord.longitude, name: finalName };
+      this.pendingLocation = { latitude: gpsCoord.latitude, longitude: gpsCoord.longitude, name: finalName, source: 'exif' };
       this.renderLocationPill();
       appliedParts.push(t('capture.metadataAppliedLocation', { name: finalName ?? t('capture.coordOnly') }));
 
@@ -3374,6 +3545,15 @@ export class JournalCaptureView extends ItemView {
   private buildTimeline(root: HTMLElement) {
     this.timelineScrollEl = root.createDiv({ cls: 'jp-timeline-scroll' });
     this.timelineEl = this.timelineScrollEl.createDiv({ cls: 'jp-timeline' });
+    // Ensure only one voice memo plays at a time within the timeline.
+    this.timelineEl.addEventListener('play', (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLAudioElement)) return;
+      const audios = this.timelineEl.querySelectorAll('audio');
+      audios.forEach(audio => {
+        if (audio !== target && !audio.paused) audio.pause();
+      });
+    }, true);
     this.sentinelEl = this.timelineScrollEl.createDiv({ cls: 'jp-timeline-sentinel' });
   }
 
@@ -3607,6 +3787,7 @@ export class JournalCaptureView extends ItemView {
     e.stopPropagation();
     if (this.mentionSuggestRange) this.closeMentionSuggest();
     else if (this.tagSuggestRange) this.closeTagSuggest();
+    else if (this.editingEntry) void this.requestCancelEdit();
     else this.toggleZenMode();
     return true;
   }
@@ -3830,10 +4011,11 @@ export class JournalCaptureView extends ItemView {
       });
     });
     this.tagSuggestEl.toggleClass('jp-tag-suggest--hidden', false);
+    this.tagSuggestEl.querySelector<HTMLElement>('.jp-tag-suggest-item--active')?.scrollIntoView?.({ block: 'nearest' });
   }
 
-  /** Positions the popup just below the line containing `charIndex`, using a hidden mirror div to measure caret pixel position. */
-  private positionTagSuggest(charIndex: number) {
+  /** Positions the popup near the line containing `charIndex`, flipping upward when viewport space below is tight. */
+  private positionSuggestPopup(popupEl: HTMLElement, charIndex: number) {
     const ta = this.textareaEl;
     const mirror = createDiv();
     const style = window.getComputedStyle(ta);
@@ -3860,11 +4042,23 @@ export class JournalCaptureView extends ItemView {
     const lineHeight = parseFloat(style.lineHeight) || marker.offsetHeight;
     mirrorHost.removeChild(mirror);
 
-    // inputWrapper (tagSuggestEl's offsetParent) shares its top-left with the
-    // textarea, so the mirror's local offsets translate directly, minus the
-    // scroll position.
-    this.tagSuggestEl.style.left = `${ta.offsetLeft}px`;
-    this.tagSuggestEl.style.top = `${ta.offsetTop + markerTop + lineHeight - ta.scrollTop}px`;
+    const belowTop = ta.offsetTop + markerTop + lineHeight - ta.scrollTop;
+    const popupHeight = popupEl.offsetHeight || 160;
+    const taRect = ta.getBoundingClientRect();
+    const caretBottomViewport = taRect.top + markerTop + lineHeight - ta.scrollTop;
+    const spaceBelow = window.innerHeight - caretBottomViewport;
+    const spaceAbove = taRect.top + markerTop - ta.scrollTop;
+    const top = spaceBelow < popupHeight + 12 && spaceAbove > spaceBelow
+      ? ta.offsetTop + markerTop - ta.scrollTop - popupHeight - 4
+      : belowTop;
+
+    popupEl.style.left = `${ta.offsetLeft}px`;
+    popupEl.style.top = `${top}px`;
+  }
+
+  /** Positions the popup just below the line containing `charIndex`, using a hidden mirror div to measure caret pixel position. */
+  private positionTagSuggest(charIndex: number) {
+    this.positionSuggestPopup(this.tagSuggestEl, charIndex);
   }
 
   private closeTagSuggest() {
@@ -4014,38 +4208,12 @@ export class JournalCaptureView extends ItemView {
       });
     });
     this.mentionSuggestEl.toggleClass('jp-tag-suggest--hidden', false);
+    this.mentionSuggestEl.querySelector<HTMLElement>('.jp-tag-suggest-item--active')?.scrollIntoView?.({ block: 'nearest' });
   }
 
   /** Positions the popup just below the line containing `charIndex` — reuses the tag popup's mirror-div measurement approach. */
   private positionMentionSuggest(charIndex: number) {
-    const ta = this.textareaEl;
-    const mirror = createDiv();
-    const style = window.getComputedStyle(ta);
-    const props: string[] = [
-      'boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-      'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
-      'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'tabSize',
-    ];
-    const copied: Record<string, string> = {};
-    for (const prop of props) {
-      copied[prop] = style.getPropertyValue(
-        prop.replace(/[A-Z]/g, m => '-' + m.toLowerCase()),
-      );
-    }
-    mirror.addClass('jp-caret-mirror');
-    mirror.setCssStyles(copied);
-    mirror.textContent = ta.value.slice(0, charIndex);
-    const marker = createSpan();
-    marker.textContent = '​';
-    mirror.appendChild(marker);
-    const mirrorHost = ta.parentElement ?? activeDocument.body;
-    mirrorHost.appendChild(mirror);
-    const markerTop = marker.offsetTop;
-    const lineHeight = parseFloat(style.lineHeight) || marker.offsetHeight;
-    mirrorHost.removeChild(mirror);
-
-    this.mentionSuggestEl.style.left = `${ta.offsetLeft}px`;
-    this.mentionSuggestEl.style.top = `${ta.offsetTop + markerTop + lineHeight - ta.scrollTop}px`;
+    this.positionSuggestPopup(this.mentionSuggestEl, charIndex);
   }
 
   private closeMentionSuggest() {
@@ -4531,65 +4699,71 @@ export class JournalCaptureView extends ItemView {
    * vault 'modify'/'create'/'delete' listeners in onOpen, which null it out).
    */
   private async loadLocationIndex(): Promise<void> {
-    if (this.locationIndex || this.locationLoading) return;
+    if (this.locationIndex) return;
+    if (this.locationLoadPromise) return this.locationLoadPromise;
     this.locationLoading = true;
     this.renderTopLevelMessage(t('location.scanning'));
 
-    try {
-      if (!appHasDailyNotesPluginLoaded()) {
-        this.renderTopLevelMessage(t('notice.dailyNotesRequired'));
-        return;
-      }
-
-      const all = getAllDailyNotes();
-      const index = new Map<string, { count: number; lastTs: number; entries: Array<LocatedEntry> }>();
-
-      for (const file of Object.values(all)) {
-        if (!(file instanceof TFile)) continue;
-        const date = getDateFromFile(file, 'day');
-        if (!date) continue;
-        const day = date.clone().startOf('day');
-
-        let content: string;
-        try {
-          content = await this.app.vault.cachedRead(file);
-        } catch {
-          continue;
+    this.locationLoadPromise = (async () => {
+      try {
+        if (!appHasDailyNotesPluginLoaded()) {
+          this.renderTopLevelMessage(t('notice.dailyNotesRequired'));
+          return;
         }
-        const section = findSection(content, this.plugin.settings.targetHeading, this.plugin.settings.headingLevel);
-        if (!section) continue;
-        const text = content.slice(section.from, section.to);
-        const entries = parseJournalEntries(text, this.plugin.settings.timestampPattern);
 
-        for (const entry of entries) {
-          const { location } = extractLocationTag(entry.text);
-          if (!location) continue;
+        const all = getAllDailyNotes();
+        const index = new Map<string, { count: number; lastTs: number; entries: Array<LocatedEntry> }>();
 
-          const [hh, mm] = entry.timestamp.split(':').map(Number);
-          const ts = day
-            .clone()
-            .add(hh || 0, 'hours')
-            .add(mm || 0, 'minutes')
-            .valueOf();
+        for (const file of Object.values(all)) {
+          if (!(file instanceof TFile)) continue;
+          const date = getDateFromFile(file, 'day');
+          if (!date) continue;
+          const day = date.clone().startOf('day');
 
-          let data = index.get(location.name);
-          if (!data) {
-            data = { count: 0, lastTs: 0, entries: [] };
-            index.set(location.name, data);
+          let content: string;
+          try {
+            content = await this.app.vault.cachedRead(file);
+          } catch {
+            continue;
           }
-          data.count++;
-          if (ts > data.lastTs) data.lastTs = ts;
-          data.entries.push({ file, date: day, entry, location, ts });
-        }
-      }
+          const section = findSection(content, this.plugin.settings.targetHeading, this.plugin.settings.headingLevel);
+          if (!section) continue;
+          const text = content.slice(section.from, section.to);
+          const entries = parseJournalEntries(text, this.plugin.settings.timestampPattern);
 
-      this.locationIndex = index;
-    } catch (err) {
-      console.error('[Spark Memo] location index build failed', err);
-      this.renderTopLevelMessage(t('location.scanFailed'));
-    } finally {
-      this.locationLoading = false;
-    }
+          for (const entry of entries) {
+            const { location } = extractLocationTag(entry.text);
+            if (!location) continue;
+
+            const [hh, mm] = entry.timestamp.split(':').map(Number);
+            const ts = day
+              .clone()
+              .add(hh || 0, 'hours')
+              .add(mm || 0, 'minutes')
+              .valueOf();
+
+            let data = index.get(location.name);
+            if (!data) {
+              data = { count: 0, lastTs: 0, entries: [] };
+              index.set(location.name, data);
+            }
+            data.count++;
+            if (ts > data.lastTs) data.lastTs = ts;
+            data.entries.push({ file, date: day, entry, location, ts });
+          }
+        }
+
+        this.locationIndex = index;
+      } catch (err) {
+        console.error('[Spark Memo] location index build failed', err);
+        this.renderTopLevelMessage(t('location.scanFailed'));
+      } finally {
+        this.locationLoading = false;
+        this.locationLoadPromise = null;
+      }
+    })();
+
+    return this.locationLoadPromise;
   }
 
   /** Render the top-level "all locations" list, sorted by most-recently-visited first. */
@@ -4623,9 +4797,11 @@ export class JournalCaptureView extends ItemView {
   private selectLocationCity(city: string) {
     const data = this.locationIndex?.get(city);
     if (!data) return;
+    this.locationListScrollTop = this.timelineScrollEl.scrollTop;
     this.selectedLocationCity = city;
     this.locationDrillSource = 'list';
     this.renderEntryList(data.entries, city, t('location.cityNotFound', { city }));
+    this.timelineScrollEl.scrollTop = 0;
   }
 
   /** Drill into one map cluster. Titled by count only — the map shows no place names. */
@@ -4695,6 +4871,7 @@ export class JournalCaptureView extends ItemView {
     } else {
       this.locationTitleEl.setText(t('location.all'));
       this.renderLocationList();
+      this.timelineScrollEl.scrollTop = this.locationListScrollTop;
     }
   }
 
@@ -4751,43 +4928,88 @@ export class JournalCaptureView extends ItemView {
       return;
     }
 
-    const wrap = this.timelineEl.createDiv({ cls: 'jp-map-wrap' });
+    const stage = this.timelineEl.createDiv({ cls: 'jp-map-stage' });
+    const wrap = stage.createDiv({ cls: 'jp-map-wrap' });
+    const controls = stage.createDiv({ cls: 'jp-map-controls' });
+    const zoomInBtn = controls.createEl('button', {
+      cls: 'jp-map-ctrl-btn',
+      attr: { type: 'button', 'aria-label': t('location.zoomIn') },
+    });
+    setIcon(zoomInBtn, 'plus');
+    const zoomOutBtn = controls.createEl('button', {
+      cls: 'jp-map-ctrl-btn',
+      attr: { type: 'button', 'aria-label': t('location.zoomOut') },
+    });
+    setIcon(zoomOutBtn, 'minus');
+    const resetBtn = controls.createEl('button', {
+      cls: 'jp-map-ctrl-btn jp-map-ctrl-reset',
+      attr: { type: 'button', 'aria-label': t('location.resetZoom') },
+    });
+    setIcon(resetBtn, 'rotate-ccw');
+
     // The infinite-scroll sentinel sits below .jp-timeline with 12px vertical
     // margins on each side. In the map view we don't paginate, so that 25px of
     // dead height is pure overflow — it makes the timeline scroll allow a small
     // vertical drift even though the map itself fits exactly. Hide it here and
     // restore in teardownMap().
     this.sentinelEl.hide();
+    let baseHeight = this.measureMapHeight(stage);
     let worldPx = 0;
+    let mapH = baseHeight;
+    const ignoredPlaceholders = new Set<string>([t('location.placeholder'), '位置', 'Location', '場所']);
 
-    const draw = () => {
-      const height = this.measureMapHeight(wrap);
+    const syncControlState = () => {
+      zoomInBtn.disabled = this.mapZoom >= MAP_MAX_ZOOM - 0.01;
+      zoomOutBtn.disabled = this.mapZoom <= MAP_MIN_ZOOM + 0.01;
+      resetBtn.toggleClass('is-hidden', this.mapZoom <= MAP_MIN_ZOOM + 0.01);
+      wrap.toggleClass('is-zoomed', this.mapZoom > MAP_MIN_ZOOM + 0.01);
+    };
+
+    const draw = (anchor?: { ax: number; ay: number; normX: number; normY: number }) => {
+      baseHeight = this.measureMapHeight(stage);
+      wrap.style.height = `${baseHeight}px`;
       const paneW = wrap.clientWidth || 320;
-      worldPx = height * WORLD_ASPECT;
+      const zoom = Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, this.mapZoom));
+      this.mapZoom = zoom;
+      mapH = Math.round(baseHeight * zoom);
+      worldPx = mapH * WORLD_ASPECT;
       const unitPerPx = WORLD_W / worldPx;
+      const showDetail = zoom >= MAP_DETAIL_ZOOM;
 
       const sites = buildSites(all, (e) => e.location);
       const clusters = clusterSites(sites, CLUSTER_RADIUS_PX * unitPerPx);
+      const labelMap = showDetail
+        ? pickClusterLabels(clusters, unitPerPx, c => pickClusterLabelName(c.items, e => e.location.name, ignoredPlaceholders))
+        : null;
 
       wrap.empty();
       const svg = wrap.createSvg('svg', { cls: 'jp-map-svg' });
-      svg.setAttribute('width', String(worldPx * 3));
-      svg.setAttribute('height', String(height));
+      svg.setAttribute('width', String(Math.round(worldPx * 3)));
+      svg.setAttribute('height', String(mapH));
       svg.setAttribute('viewBox', `${-WORLD_W} ${VIEW_TOP} ${WORLD_W * 3} ${VIEW_H}`);
 
-      // One copy of the land geometry, instanced three times — no data duplication.
+      // One copy of the land (and lakes) geometry, instanced three times — no data duplication.
       const defs = svg.createSvg('defs');
       defs.createSvg('path', { attr: { id: 'jp-map-land', d: LAND_PATH } });
+      if (showDetail) {
+        defs.createSvg('path', { attr: { id: 'jp-map-lakes', d: LAKES_PATH } });
+      }
       for (const dx of [-WORLD_W, 0, WORLD_W]) {
         const use = svg.createSvg('use', { cls: 'jp-map-land' });
         use.setAttribute('href', '#jp-map-land');
         use.setAttribute('x', String(dx));
+        if (showDetail) {
+          const lakesUse = svg.createSvg('use', { cls: 'jp-map-lakes' });
+          lakesUse.setAttribute('href', '#jp-map-lakes');
+          lakesUse.setAttribute('x', String(dx));
+        }
       }
 
       // Markers are real elements in all three copies so each stays clickable.
       // Drawn smallest-first so a dense cluster's number is never covered by a
       // neighbouring dot where the two overlap.
       const fontPx = 11 * unitPerPx;
+      const placeFontPx = 10 * unitPerPx;
       const ordered = [...clusters].sort((a, b) => a.count - b.count);
       for (const dx of [-WORLD_W, 0, WORLD_W]) {
         for (const c of ordered) {
@@ -4807,6 +5029,15 @@ export class JournalCaptureView extends ItemView {
           label.setAttribute('text-anchor', 'middle');
           label.setAttribute('dy', (fontPx * 0.35).toFixed(1));
 
+          const placeName = labelMap?.get(c);
+          if (placeName) {
+            const placeEl = g.createSvg('text', { cls: 'jp-map-place-label' });
+            placeEl.textContent = placeName;
+            placeEl.setAttribute('font-size', placeFontPx.toFixed(1));
+            placeEl.setAttribute('text-anchor', 'middle');
+            placeEl.setAttribute('y', (rest + placeFontPx * 1.15).toFixed(1));
+          }
+
           g.addEventListener('mouseenter', () => {
             circle.setAttribute('r', grown.toFixed(1));
             g.addClass('is-hovered');
@@ -4823,16 +5054,45 @@ export class JournalCaptureView extends ItemView {
         }
       }
 
-      // Restore the previous position across drill-downs, else open on the time zone.
-      if (this.mapScrollLeft !== null) {
+      if (anchor) {
+        wrap.scrollLeft = worldPx + anchor.normX * worldPx - anchor.ax;
+        wrap.scrollTop = Math.max(0, Math.min(mapH - baseHeight, anchor.normY * mapH - anchor.ay));
+      } else if (this.mapScrollLeft !== null) {
         wrap.scrollLeft = this.mapScrollLeft;
+        wrap.scrollTop = Math.max(0, Math.min(mapH - baseHeight, this.mapScrollTop));
       } else {
         const lon = pickCenterLon(clusters);
         wrap.scrollLeft = worldPx + ((lon + 180) / 360) * worldPx - paneW / 2;
+        wrap.scrollTop = 0;
       }
+      this.mapScrollLeft = wrap.scrollLeft;
+      this.mapScrollTop = wrap.scrollTop;
+      syncControlState();
+    };
+
+    const setZoomAt = (nextZoom: number, clientX?: number, clientY?: number) => {
+      const clamped = Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, nextZoom));
+      if (Math.abs(clamped - this.mapZoom) < 0.01) return;
+      const rect = wrap.getBoundingClientRect();
+      const ax = clientX !== undefined ? clientX - rect.left : rect.width / 2;
+      const ay = clientY !== undefined ? clientY - rect.top : rect.height / 2;
+      const rawNormX = worldPx > 0 ? (wrap.scrollLeft + ax) / worldPx : 0.5;
+      const normX = ((rawNormX % 1) + 1) % 1;
+      const normY = mapH > 0 ? Math.max(0, Math.min(1, (wrap.scrollTop + ay) / mapH)) : 0.5;
+      this.mapZoom = clamped;
+      draw({ ax, ay, normX, normY });
     };
 
     draw();
+
+    zoomInBtn.addEventListener('click', () => setZoomAt(this.mapZoom * 1.5));
+    zoomOutBtn.addEventListener('click', () => setZoomAt(this.mapZoom / 1.5));
+    resetBtn.addEventListener('click', () => {
+      this.mapZoom = MAP_MIN_ZOOM;
+      this.mapScrollLeft = null;
+      this.mapScrollTop = 0;
+      draw();
+    });
 
     // Bound once, not per redraw, so resizes don't stack duplicate listeners.
     wrap.addEventListener(
@@ -4842,12 +5102,121 @@ export class JournalCaptureView extends ItemView {
         if (wrap.scrollLeft < worldPx * 0.5) wrap.scrollLeft += worldPx;
         else if (wrap.scrollLeft > worldPx * 1.5) wrap.scrollLeft -= worldPx;
         this.mapScrollLeft = wrap.scrollLeft;
+        this.mapScrollTop = wrap.scrollTop;
       },
       { passive: true },
     );
 
+    // Desktop mouse drag-to-pan (2D when zoomed) + wheel/trackpad pinch zoom,
+    // plus mobile two-finger pinch zoom & touch propagation guard.
+    let mapDragging = false;
+    let mapDragged = false;
+    let mapDragStartX = 0;
+    let mapDragStartY = 0;
+    let mapDragStartScrollLeft = 0;
+    let mapDragStartScrollTop = 0;
+    wrap.addEventListener('mousedown', (ev: MouseEvent) => {
+      if (ev.button !== 0) return;
+      mapDragging = true;
+      mapDragged = false;
+      mapDragStartX = ev.clientX;
+      mapDragStartY = ev.clientY;
+      mapDragStartScrollLeft = wrap.scrollLeft;
+      mapDragStartScrollTop = wrap.scrollTop;
+      wrap.addClass('is-dragging');
+    });
+    const onMapMouseMove = (ev: MouseEvent) => {
+      if (!mapDragging) return;
+      const dx = ev.clientX - mapDragStartX;
+      const dy = ev.clientY - mapDragStartY;
+      if (Math.abs(dx) + Math.abs(dy) > 4) mapDragged = true;
+      wrap.scrollLeft = mapDragStartScrollLeft - dx;
+      wrap.scrollTop = mapDragStartScrollTop - dy;
+    };
+    const onMapMouseUp = () => {
+      if (!mapDragging) return;
+      mapDragging = false;
+      wrap.removeClass('is-dragging');
+    };
+    wrap.addEventListener('mousemove', onMapMouseMove);
+    wrap.addEventListener('mouseup', onMapMouseUp);
+    wrap.addEventListener('mouseleave', onMapMouseUp);
+    wrap.addEventListener('click', (ev: MouseEvent) => {
+      if (mapDragged) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        mapDragged = false;
+      }
+    }, true);
+
+    let wheelRaf: number | null = null;
+    let pendingWheelFactor = 1;
+    let pendingWheelX = 0;
+    let pendingWheelY = 0;
+    wrap.addEventListener('wheel', (ev: WheelEvent) => {
+      // Pinch on trackpad (ctrlKey) or vertical mouse wheel zooms around cursor.
+      // Horizontal trackpad/wheel gestures continue panning naturally.
+      if (ev.ctrlKey || Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+        ev.preventDefault();
+        const factor = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0025));
+        pendingWheelFactor *= factor;
+        pendingWheelX = ev.clientX;
+        pendingWheelY = ev.clientY;
+        if (wheelRaf === null) {
+          wheelRaf = window.requestAnimationFrame(() => {
+            wheelRaf = null;
+            const f = pendingWheelFactor;
+            pendingWheelFactor = 1;
+            setZoomAt(this.mapZoom * f, pendingWheelX, pendingWheelY);
+          });
+        }
+      }
+    }, { passive: false });
+
+    let pinchDist = 0;
+    let pinchRaf: number | null = null;
+    let pendingPinchFactor = 1;
+    let pendingPinchX = 0;
+    let pendingPinchY = 0;
+    wrap.addEventListener('touchstart', (ev: TouchEvent) => {
+      ev.stopPropagation();
+      if (ev.touches.length === 2) {
+        pinchDist = Math.hypot(
+          ev.touches[1].clientX - ev.touches[0].clientX,
+          ev.touches[1].clientY - ev.touches[0].clientY,
+        );
+      }
+    }, { passive: true });
+    wrap.addEventListener('touchmove', (ev: TouchEvent) => {
+      ev.stopPropagation();
+      if (ev.touches.length === 2 && pinchDist > 0) {
+        ev.preventDefault();
+        const nextDist = Math.hypot(
+          ev.touches[1].clientX - ev.touches[0].clientX,
+          ev.touches[1].clientY - ev.touches[0].clientY,
+        );
+        if (nextDist > 0) {
+          pendingPinchFactor *= nextDist / pinchDist;
+          pendingPinchX = (ev.touches[0].clientX + ev.touches[1].clientX) / 2;
+          pendingPinchY = (ev.touches[0].clientY + ev.touches[1].clientY) / 2;
+          pinchDist = nextDist;
+          if (pinchRaf === null) {
+            pinchRaf = window.requestAnimationFrame(() => {
+              pinchRaf = null;
+              const f = pendingPinchFactor;
+              pendingPinchFactor = 1;
+              setZoomAt(this.mapZoom * f, pendingPinchX, pendingPinchY);
+            });
+          }
+        }
+      }
+    }, { passive: false });
+    wrap.addEventListener('touchend', (ev: TouchEvent) => {
+      if (ev.touches.length < 2) pinchDist = 0;
+    }, { passive: true });
+
     // Scale follows the pane height, so clustering has to be recomputed on resize.
-    let lastH = Math.round(this.measureMapHeight(wrap));
+    let lastH = Math.round(baseHeight);
     this.mapResizeObserver = new ResizeObserver(() => {
       if (this.mapResizeTimer !== null) window.clearTimeout(this.mapResizeTimer);
       this.mapResizeTimer = window.setTimeout(() => {
@@ -4858,10 +5227,11 @@ export class JournalCaptureView extends ItemView {
         // would visibly grow it again. Skip while hidden; the sizes still match
         // on return, so no redraw happens at all.
         if (!wrap.isShown() || wrap.clientWidth === 0) return;
-        const h = Math.round(this.measureMapHeight(wrap));
+        const h = Math.round(this.measureMapHeight(stage));
         if (Math.abs(h - lastH) < 8) return;
         lastH = h;
         this.mapScrollLeft = null;
+        this.mapScrollTop = 0;
         draw();
       }, 150);
     });
@@ -5210,7 +5580,11 @@ export class JournalCaptureView extends ItemView {
   private toggleTagExpand(path: string) {
     if (this.expandedTagPaths.has(path)) this.expandedTagPaths.delete(path);
     else this.expandedTagPaths.add(path);
-    void this.ensureTagIndexAndRenderList();
+    void this.ensureTagIndexAndRenderList().then(() => {
+      if (this.currentTab === 'tag' && this.selectedTag === null) {
+        this.timelineScrollEl.scrollTop = this.tagListScrollTop;
+      }
+    });
   }
 
   /**
@@ -5400,11 +5774,26 @@ export class JournalCaptureView extends ItemView {
     return { filesChanged, entriesChanged };
   }
 
-  /** Drill into a single tag: render its memos as day-grouped timeline entries, newest first. */
+  /** Drill into a single tag: render its memos (including descendant subtags) as day-grouped timeline entries, newest first. */
   private selectTag(tag: string) {
-    const data = this.tagAggIndex?.get(tag);
-    if (!data) return;
+    if (!this.tagAggIndex) return;
+    const prefix = `${tag}/`;
+    const matchedEntries: Array<{ file: TFile; date: Moment; entry: JournalEntry }> = [];
+    const seen = new Set<string>();
+    for (const [key, data] of this.tagAggIndex) {
+      if (key !== tag && !key.startsWith(prefix)) continue;
+      for (const item of data.entries) {
+        const dedupKey = `${item.file.path}\0${item.entry.lineIndex}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        matchedEntries.push(item);
+      }
+    }
+    if (matchedEntries.length === 0) return;
 
+    if (this.selectedTag === null) {
+      this.tagListScrollTop = this.timelineScrollEl.scrollTop;
+    }
     this.selectedTag = tag;
     this.tagAggBackBtn.classList.remove('is-hidden');
     // The filter applies to the tag list, not to one tag's memos — park it
@@ -5412,18 +5801,15 @@ export class JournalCaptureView extends ItemView {
     this.tagSearchBtn.classList.add('is-hidden');
     this.tagSearchInputEl.hide();
     this.tagAggTitleEl.show();
-    // Count matches the tag list's number (includes child tags), so the header
-    // reads the same before and after drilling in.
-    const totalCount = this.findTagNode(tag)?.totalCount ?? data.entries.length;
     this.tagAggTitleEl.empty();
     this.tagAggTitleEl.createSpan({ text: tag });
-    this.tagAggTitleEl.createSpan({ cls: 'jp-location-item-count', text: `${totalCount}` });
+    this.tagAggTitleEl.createSpan({ cls: 'jp-location-item-count', text: `${matchedEntries.length}` });
 
     this.disposeDays();
     this.timelineEl.empty();
 
     const byDate = new Map<string, { date: Moment; file: TFile; entries: JournalEntry[] }>();
-    for (const e of data.entries) {
+    for (const e of matchedEntries) {
       const key = e.date.format('YYYY-MM-DD');
       let bucket = byDate.get(key);
       if (!bucket) {
@@ -5431,6 +5817,9 @@ export class JournalCaptureView extends ItemView {
         byDate.set(key, bucket);
       }
       bucket.entries.push(e.entry);
+    }
+    for (const bucket of byDate.values()) {
+      bucket.entries.sort((a, b) => a.lineIndex - b.lineIndex);
     }
     const sortedDays = [...byDate.values()].sort((a, b) => (a.date.isBefore(b.date) ? 1 : -1));
 
@@ -5454,6 +5843,7 @@ export class JournalCaptureView extends ItemView {
 
     this.exhausted = true;
     this.markEndOfTimeline();
+    this.timelineScrollEl.scrollTop = 0;
   }
 
   /** Return from a tag's memo list back to the "all tags" list. */
@@ -5480,7 +5870,11 @@ export class JournalCaptureView extends ItemView {
     // md write, which can happen while the user sits in a tag's detail view. Going
     // through `ensureTagIndexAndRenderList` rebuilds it instead of rendering an
     // empty tag list. No-op cost when the index is still warm.
-    void this.ensureTagIndexAndRenderList();
+    void this.ensureTagIndexAndRenderList().then(() => {
+      if (this.currentTab === 'tag' && this.selectedTag === null) {
+        this.timelineScrollEl.scrollTop = this.tagListScrollTop;
+      }
+    });
   }
 
   /** Render one day's entries for a selected tag — same shape as the location tab's day renderer. */
@@ -5864,7 +6258,11 @@ export class JournalCaptureView extends ItemView {
     if (this.statsLoading) return;
     this.statsLoading = true;
 
-    this.renderStatsLoading();
+    const prevScrollTop = this.statsBodyEl?.scrollTop ?? 0;
+    const silentRefresh = this.allYearStats.size > 0;
+    if (!silentRefresh) {
+      this.renderStatsLoading();
+    }
 
     try {
       if (!appHasDailyNotesPluginLoaded()) {
@@ -5941,6 +6339,9 @@ export class JournalCaptureView extends ItemView {
       this.allTimeStats = computeAllTimeStats([...this.allYearStats.values()]);
 
       this.renderStatsContent();
+      if (silentRefresh && this.statsBodyEl) {
+        this.statsBodyEl.scrollTop = prevScrollTop;
+      }
     } catch (err) {
       console.error('[Spark Memo] stats load failed', err);
       this.renderStatsError(t('stats.loadFailed', { error: err instanceof Error ? err.message : String(err) }));
@@ -6370,6 +6771,18 @@ export class JournalCaptureView extends ItemView {
         }),
     );
 
+    if (day.filePath) {
+      const targetPath = day.filePath;
+      menu.addItem(item =>
+        item
+          .setTitle(t('capture.jumpToSource'))
+          .setIcon('external-link')
+          .onClick(() => {
+            void this.openEntryAtLine(targetPath, entry);
+          }),
+      );
+    }
+
     // Only when the personal hook is on and Koda is installed/enabled on desktop or mobile.
     if (
       this.plugin.settings.sendToMyClaudianEnabled &&
@@ -6513,6 +6926,14 @@ export class JournalCaptureView extends ItemView {
         return;
       }
       await this.app.vault.modify(file, next);
+      if (
+        mode !== 'audio-only'
+        && this.editingEntry
+        && this.editingEntry.day.filePath === day.filePath
+        && this.editingEntry.entry.lineIndex === entry.lineIndex
+      ) {
+        this.cancelEdit();
+      }
     } catch (err) {
       console.error('[Spark Memo] delete entry failed', err);
       notice(t('notice.deleteFailed', { error: err instanceof Error ? err.message : String(err) }));
@@ -6610,6 +7031,8 @@ export class JournalCaptureView extends ItemView {
         this.rememberUsedTags(addedTags);
 
         this.editingEntry = null;
+        this.existingEditAttachmentPaths.clear();
+        this.editInitialSnapshot = null;
         this.textareaEl.value = '';
         this.capturePlaceholder?.sync();
         this.pendingImages = [];
@@ -6652,6 +7075,7 @@ export class JournalCaptureView extends ItemView {
       };
 
       this.textareaEl.value = '';
+      this.clearSavedDraft();
       this.capturePlaceholder?.sync();
       this.pendingImages = [];
       this.pendingAudio = [];
@@ -7100,6 +7524,60 @@ class DeleteConfirmModal extends Modal {
   }
 }
 
+/** Confirmation dialog shown before discarding unsaved draft text or in-progress edits. */
+class DiscardConfirmModal extends Modal {
+  private resolved = false;
+  private onResolve: (confirmed: boolean) => void;
+
+  constructor(app: import('obsidian').App, onResolve: (confirmed: boolean) => void) {
+    super(app);
+    this.modalEl.addClass('jp-no-tooltip');
+    this.onResolve = onResolve;
+  }
+
+  onOpen(): void {
+    const { contentEl, titleEl } = this;
+    titleEl.setText(t('capture.discardDraftTitle'));
+    titleEl.addClass('jp-modal-title-flush');
+    contentEl.addClass('jp-delete-confirm-modal');
+
+    contentEl.createEl('p', { text: t('capture.discardDraftMessage') });
+
+    const actions = contentEl.createDiv({ cls: 'jp-delete-confirm-actions' });
+    const cancelBtn = actions.createEl('button', {
+      cls: 'jp-delete-confirm-cancel',
+      text: t('capture.cancel'),
+    });
+    cancelBtn.addEventListener('click', () => {
+      this.finish(false);
+    });
+
+    const confirmBtn = actions.createEl('button', {
+      cls: 'mod-warning jp-delete-confirm-confirm',
+      text: t('capture.discardDraftConfirm'),
+    });
+    confirmBtn.addEventListener('click', () => {
+      this.finish(true);
+    });
+    window.setTimeout(() => cancelBtn.focus(), 0);
+  }
+
+  private finish(confirmed: boolean): void {
+    if (this.resolved) return;
+    this.resolved = true;
+    this.close();
+    this.onResolve(confirmed);
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+    if (!this.resolved) {
+      this.resolved = true;
+      this.onResolve(false);
+    }
+  }
+}
+
 // ── Tag management modals (rename / move / merge / delete) ──────────────
 
 /** Small text-input prompt for renaming a tag's own segment name. */
@@ -7135,6 +7613,7 @@ class TagRenameModal extends Modal {
     };
 
     inputEl.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
       if (e.key === 'Enter') {
         e.preventDefault();
         submit();
@@ -7379,6 +7858,9 @@ class ImagePreviewModal extends Modal {
   private txStart = 0;
   private tyStart = 0;
   private moved = false;
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pinching = false;
+  private pinchStartDist = 0;
   private items: ImagePreviewItem[];
   private index: number;
   private keyHandler = (ev: KeyboardEvent) => this.onKeyDown(ev);
@@ -7436,8 +7918,20 @@ class ImagePreviewModal extends Modal {
       { passive: false },
     );
 
-    // Drag to pan when zoomed; swipe left/right to switch photos when not zoomed.
+    // Drag to pan when zoomed; pinch to zoom with two fingers; swipe left/right when not zoomed.
     img.addEventListener('pointerdown', (ev: PointerEvent) => {
+      this.activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (this.activePointers.size === 2) {
+        const pts = [...this.activePointers.values()];
+        this.pinching = true;
+        this.dragging = false;
+        this.swiping = false;
+        this.moved = true;
+        this.pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        img.setPointerCapture(ev.pointerId);
+        return;
+      }
+      if (this.activePointers.size > 2) return;
       this.moved = false;
       if (this.scale > 1) {
         this.dragging = true;
@@ -7456,12 +7950,27 @@ class ImagePreviewModal extends Modal {
       img.setPointerCapture(ev.pointerId);
     });
     img.addEventListener('pointermove', (ev: PointerEvent) => {
+      if (this.activePointers.has(ev.pointerId)) {
+        this.activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      }
+      if (this.pinching && this.activePointers.size >= 2) {
+        const pts = [...this.activePointers.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (this.pinchStartDist > 0 && dist > 0) {
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+          this.zoomAt(midX, midY, dist / this.pinchStartDist);
+          this.pinchStartDist = dist;
+        }
+        return;
+      }
       if (this.dragging) {
         const dx = ev.clientX - this.dragStartX;
         const dy = ev.clientY - this.dragStartY;
         if (Math.abs(dx) + Math.abs(dy) > 3) this.moved = true;
         this.tx = this.txStart + dx;
         this.ty = this.tyStart + dy;
+        this.clampTranslation();
         this.applyTransform();
         return;
       }
@@ -7480,14 +7989,23 @@ class ImagePreviewModal extends Modal {
       this.applyTransform();
     });
     const endDrag = (ev: PointerEvent) => {
+      this.activePointers.delete(ev.pointerId);
+      if (this.pinching) {
+        if (img.hasPointerCapture?.(ev.pointerId)) img.releasePointerCapture(ev.pointerId);
+        if (this.activePointers.size < 2) {
+          this.pinching = false;
+          this.pinchStartDist = 0;
+        }
+        return;
+      }
       if (this.dragging) {
         this.dragging = false;
-        img.releasePointerCapture(ev.pointerId);
+        if (img.hasPointerCapture?.(ev.pointerId)) img.releasePointerCapture(ev.pointerId);
         return;
       }
       if (!this.swiping) return;
       this.swiping = false;
-      img.releasePointerCapture(ev.pointerId);
+      if (img.hasPointerCapture?.(ev.pointerId)) img.releasePointerCapture(ev.pointerId);
       const dx = ev.clientX - this.swipeStartX;
       if (this.swipeAxis === 'x' && Math.abs(dx) > SWIPE_THRESHOLD_PX) this.step(dx > 0 ? -1 : 1);
       this.swipeAxis = 'none';
@@ -7645,8 +8163,21 @@ class ImagePreviewModal extends Modal {
     if (next === 1) {
       this.tx = 0;
       this.ty = 0;
+    } else {
+      this.clampTranslation();
     }
     this.applyTransform();
+  }
+
+  private clampTranslation(): void {
+    const viewW = window.innerWidth || 0;
+    const viewH = window.innerHeight || 0;
+    const scaledW = this.img.offsetWidth * this.scale;
+    const scaledH = this.img.offsetHeight * this.scale;
+    const maxX = Math.max(0, (scaledW - viewW) / 2);
+    const maxY = Math.max(0, (scaledH - viewH) / 2);
+    this.tx = Math.min(maxX, Math.max(-maxX, this.tx));
+    this.ty = Math.min(maxY, Math.max(-maxY, this.ty));
   }
 
   private applyTransform(): void {

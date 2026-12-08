@@ -369,7 +369,6 @@
 .jp-capture-zen-btn.jp-capture-zen-btn.jp-capture-zen-btn {
   background: color-mix(in srgb, var(--jp-tl-dot) 8%, var(--background-primary));
   border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 18%, transparent);
-  outline: none;
   box-shadow: none;
   color: color-mix(in srgb, var(--jp-tl-dot) 70%, var(--text-muted));
   box-sizing: border-box;
@@ -591,7 +590,6 @@
   max-height: 20px;
   padding: 0;
   border: none;
-  outline: none;
   -webkit-appearance: none;
   appearance: none;
   border-radius: 50%;
@@ -651,7 +649,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  max-width: 260px;
+  max-width: min(260px, 100%);
   height: 56px;
   padding: 0 34px 0 12px;
   border-radius: 10px;
@@ -818,7 +816,6 @@
   -webkit-appearance: none;
   appearance: none;
   border: none;
-  outline: none;
   box-shadow: none;
   background: transparent;
   color: inherit;
@@ -1049,7 +1046,6 @@
   background: var(--jp-tl-dot);
   color: var(--text-on-accent, #fff);
   border: none;
-  outline: none;
   box-shadow: none;
   border-radius: 50%;
   display: inline-flex;
@@ -1070,7 +1066,7 @@
   background: color-mix(in srgb, var(--jp-tl-dot) 85%, white);
   box-shadow: 0 1px 4px color-mix(in srgb, var(--jp-tl-dot) 40%, transparent);
 }
-.jp-capture-submit:active {
+.jp-capture-submit:active:not(:disabled):not(.jp-capture-submit--disabled) {
   transform: translateY(1px);
 }
 .jp-capture-submit--disabled,
@@ -1132,7 +1128,27 @@
     transform: translateY(0);
   }
   100% {
-    background: inherit;
+    background: color-mix(in srgb, var(--jp-tl-dot) 6%, var(--background-primary));
+    box-shadow: none;
+    transform: translateY(0);
+  }
+}
+.theme-dark .jp-timeline-entry--just-added .jp-timeline-bubble {
+  animation: jp-timeline-entry-flash-dark 2.2s ease-out 1;
+}
+@keyframes jp-timeline-entry-flash-dark {
+  0% {
+    background: color-mix(in srgb, var(--jp-tl-dot) 28%, var(--background-primary));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--jp-tl-dot) 50%, transparent);
+    transform: translateY(-2px);
+  }
+  60% {
+    background: color-mix(in srgb, var(--jp-tl-dot) 16%, var(--background-primary));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--jp-tl-dot) 26%, transparent);
+    transform: translateY(0);
+  }
+  100% {
+    background: color-mix(in srgb, var(--jp-tl-dot) 12%, var(--background-primary));
     box-shadow: none;
     transform: translateY(0);
   }
@@ -1238,7 +1254,6 @@
 }
 .jp-timeline-bubble code {
   white-space: pre-wrap;
-  word-break: break-all;
   overflow-wrap: anywhere;
 }
 
@@ -1475,6 +1490,10 @@
 .jp-timeline-bubble .internal-embed.jp-timeline-audio-embed,
 .jp-timeline-bubble audio {
   margin-top: 6px;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 /* Multi-image memo (2–9 images submitted together): grid instead of a
    vertical stack, "moments"-style. Column count follows the same
@@ -1784,7 +1803,7 @@
 /* ── Image preview modal ──────────────────────────────────────────────────
    Chrome-free, dark-backdrop full-size preview of a pending thumbnail. */
 .jp-image-preview-modal {
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(0, 0, 0, 0.78);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   box-shadow: none;
@@ -1794,8 +1813,10 @@
   margin: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   max-width: 100vw;
   max-height: 100vh;
+  max-height: 100dvh;
   top: 0;
   left: 0;
   transform: none;
@@ -1805,7 +1826,14 @@
 }
 .jp-image-preview-modal .modal-close-button {
   color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 50%;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
   z-index: 2;
+}
+.jp-image-preview-modal .modal-close-button:hover {
+  background: rgba(0, 0, 0, 0.68);
 }
 .jp-image-preview-modal .modal-content {
   padding: 0;
@@ -1913,7 +1941,7 @@
   cursor: pointer;
   color: var(--text-normal);
 }
-.jp-cal-cell:hover {
+.jp-cal-cell:hover:not(.is-future):not(.is-empty) {
   background: var(--background-modifier-hover);
 }
 .jp-cal-cell.is-empty {
@@ -1923,6 +1951,7 @@
 .jp-cal-cell.is-future {
   color: var(--text-faint);
   cursor: default;
+  pointer-events: none;
 }
 /* Today: circular outline around the number itself (not the whole cell). */
 .jp-cal-cell.is-today .jp-cal-cell-num {
@@ -1992,7 +2021,7 @@
 }
 .jp-image-preview-counter {
   position: absolute;
-  bottom: 24px;
+  bottom: max(24px, calc(16px + env(safe-area-inset-bottom)));
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 12px;
@@ -2066,6 +2095,11 @@
   background: var(--background-secondary);
   border-radius: 8px;
   border: 1px solid var(--background-modifier-border);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.jp-search-bar:focus-within {
+  border-color: var(--jp-tl-dot);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jp-tl-dot) 18%, transparent);
 }
 .jp-search-bar-icon {
   align-items: center;
@@ -2123,7 +2157,6 @@
   max-height: 22px;
   padding: 0;
   border: none;
-  outline: none;
   box-shadow: none;
   border-radius: 6px;
   -webkit-appearance: none;
@@ -2278,18 +2311,27 @@
   margin-left: auto;
 }
 
-/* Map view: fixed vertical extent, horizontally scrollable and wrapping */
-.jp-map-wrap {
+/* Map view: horizontally wrapping, with 1x–6x zoom and 2D panning */
+.jp-map-stage {
   position: relative;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  background: var(--background-secondary);
   /* Bleed past the pane's padding so the map runs edge to edge */
   margin-left: calc(-1 * var(--jp-pane-pad, 12px));
   margin-right: calc(-1 * var(--jp-pane-pad, 12px));
   width: calc(100% + 2 * var(--jp-pane-pad, 12px));
+}
+.jp-map-wrap {
+  position: relative;
+  width: 100%;
+  overflow: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  touch-action: pan-x pan-y;
+  cursor: grab;
+  background: var(--background-secondary);
+}
+.jp-map-wrap.is-dragging {
+  cursor: grabbing;
+  user-select: none;
 }
 .jp-map-wrap::-webkit-scrollbar {
   display: none;
@@ -2299,6 +2341,67 @@
 }
 .jp-map-land {
   fill: var(--background-modifier-border);
+}
+.jp-map-lakes {
+  fill: var(--background-secondary);
+}
+.jp-map-place-label {
+  fill: var(--text-muted);
+  font-weight: 500;
+  pointer-events: none;
+  user-select: none;
+  paint-order: stroke;
+  stroke: var(--background-secondary);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.jp-map-marker.is-hovered .jp-map-place-label {
+  fill: var(--text-normal);
+}
+.jp-map-controls {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.jp-map-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--background-modifier-border);
+  background: color-mix(in srgb, var(--background-primary) 88%, transparent);
+  color: var(--text-normal);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition: background-color 0.12s ease, opacity 0.12s ease, transform 0.08s ease;
+}
+.jp-map-ctrl-btn:hover:not(:disabled) {
+  background: var(--background-primary);
+}
+.jp-map-ctrl-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.jp-map-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.jp-map-ctrl-btn.is-hidden {
+  display: none;
+}
+.jp-map-ctrl-btn svg {
+  width: 14px;
+  height: 14px;
 }
 .jp-map-marker {
   cursor: pointer;
@@ -2678,6 +2781,7 @@
    Top half: the big "X 万 字" number with subtitle.
    Bottom half: 4 compact KPIs in a grid, separated from the top by a hairline. */
 .jp-stats-hero {
+  container-type: inline-size;
   padding: 12px 14px;
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
@@ -2720,7 +2824,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 8px;
 }
-@media (min-width: 520px) {
+@container (min-width: 440px) {
   .jp-stats-hero-kpis {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -2788,6 +2892,7 @@
 .jp-stats-heatmap-wrap {
   overflow-x: auto;
   overflow-y: hidden;
+  padding: 3px 0;
 }
 .jp-stats-heatmap-inner {
   display: flex;
@@ -2795,6 +2900,11 @@
   min-width: max-content;
 }
 .jp-stats-daylabels {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--background-primary);
+  padding-right: 4px;
   display: grid;
   grid-template-rows: repeat(7, var(--jp-stats-cell-size));
   row-gap: var(--jp-stats-cell-gap);
@@ -2984,14 +3094,33 @@
   transition: color 0.2s, border-bottom 0.2s;
 }
 .jp-settings .jp-settings-tab-btn.active {
-  color: var(--text-normal);
+  color: var(--color-accent);
   border-bottom-color: var(--color-accent);
   font-weight: 600;
   background: var(--background-secondary);
 }
-.jp-settings .jp-settings-tab-btn:hover {
-  color: var(--color-accent);
+.jp-settings .jp-settings-tab-btn:hover:not(.active) {
+  color: var(--text-normal);
   background: var(--background-secondary);
+}
+.jp-settings-folder-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.jp-settings-folder-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.jp-settings-slider-value {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  min-width: 34px;
+  text-align: right;
+}
+.jp-settings-row-disabled {
+  opacity: 0.52;
 }
 .jp-settings .jp-settings-tab-btn:focus-visible {
   outline: 2px solid var(--interactive-accent);
@@ -3231,4 +3360,83 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   -webkit-touch-callout: default;
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* ── Keyboard focus visibility & tactile press feedback ────────────── */
+.jp-capture-root button:focus-visible,
+.jp-capture-root .jp-cal-cell:focus-visible,
+.jp-capture-root .jp-location-item:focus-visible,
+.jp-capture-root .jp-tag-item:focus-visible,
+.jp-capture-root .jp-stats-cell:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+.jp-tab-btn:active,
+.jp-day-nav-btn:active,
+.jp-cal-nav-btn:active,
+.jp-location-view-btn:active,
+.jp-location-back-btn:active,
+.jp-search-bar-random-btn:active,
+.jp-capture-plus-btn:active,
+.jp-capture-tag-btn:active,
+.jp-capture-mention-btn:active,
+.jp-capture-geo-btn:active,
+.jp-capture-zen-btn:active {
+  transform: scale(0.94);
+}
+.jp-cal-cell:not(.is-future):not(.is-empty):active,
+.jp-location-item:active,
+.jp-tag-item:active {
+  background: var(--background-modifier-active-hover, var(--background-modifier-hover));
+}
+
+/* ── Touch target expansion on coarse pointers ─────────────────────── */
+@media (pointer: coarse) {
+  .jp-tab-btn,
+  .jp-day-nav-btn,
+  .jp-cal-nav-btn,
+  .jp-location-back-btn,
+  .jp-location-view-btn,
+  .jp-search-bar-random-btn,
+  .jp-capture-time-pill-clear,
+  .jp-capture-attachment-remove,
+  .jp-timeline-open-btn,
+  .jp-stats-year-btn,
+  .jp-capture-plus-btn,
+  .jp-capture-tag-btn,
+  .jp-capture-mention-btn,
+  .jp-capture-geo-btn {
+    position: relative;
+  }
+  .jp-tab-btn::after,
+  .jp-day-nav-btn::after,
+  .jp-cal-nav-btn::after,
+  .jp-location-back-btn::after,
+  .jp-location-view-btn::after,
+  .jp-search-bar-random-btn::after,
+  .jp-capture-time-pill-clear::after,
+  .jp-capture-attachment-remove::after,
+  .jp-timeline-open-btn::after,
+  .jp-stats-year-btn::after,
+  .jp-capture-plus-btn::after,
+  .jp-capture-tag-btn::after,
+  .jp-capture-mention-btn::after,
+  .jp-capture-geo-btn::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+}
+
+/* ── Reduced motion preference ─────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .jp-capture-geo-btn.is-loading svg,
+  .jp-recording-dot,
+  .jp-transcribing-text,
+  .jp-capture-submit--loading svg,
+  .jp-stats-spinner,
+  .jp-timeline-entry--just-added .jp-timeline-bubble,
+  .jp-timeline-entry--just-added .jp-timeline-dot {
+    animation: none;
+  }
 }

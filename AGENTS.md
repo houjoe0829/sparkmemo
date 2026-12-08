@@ -58,8 +58,8 @@ The source is split by concern under `src/`:
 - `i18n.ts` resolves the plugin preference and translates UI strings through `locales/`. `languages.ts` is the single registry for supported locales, native names, host aliases, date/number formats and the one-language geocoding parameter. `currentLocale()` exposes the resolved plugin language.
 - **`exif.ts`** — Minimal EXIF reader (no dependency) for JPEG capture time + GPS coordinates.
 - **`geocode.ts`** — Reverse geocoding via OpenStreetMap Nominatim (free, rate-limited to ~1 req/s).
-- **`map-view.ts`** — Pure geometry layer for the map view (Obsidian-free, like `stats.ts`): Web Mercator projection clipped to 78N..60S, single-pass greedy clustering in screen pixels, dot sizing, and time-zone-derived initial longitude. There is no zoom, so exactly one clustering result is alive at a time.
-- **`land-data.ts`** — The bundled basemap: Natural Earth 1:50m land outline (public domain), Visvalingam-simplified and pre-projected to an integer grid, emitted as one SVG path string. Generated offline and committed as data — no build-time dependency, no runtime network request, and no national borders (land/sea only).
+- **`map-view.ts`** — Pure geometry layer for the map view (Obsidian-free, like `stats.ts`): Web Mercator projection clipped to 78N..60S, single-pass greedy clustering in screen pixels (recomputed across 1x–6x zoom), dot sizing, non-overlapping zoomed place-label selection, and time-zone-derived initial longitude.
+- **`land-data.ts`** — The bundled basemap: Natural Earth 1:50m land outline and major lakes (public domain), Douglas-Peucker simplified and pre-projected to an integer grid, emitted as compact SVG path strings. Generated offline and committed as data — no build-time dependency, no runtime network request, and no national borders (land/lakes/sea only).
 - **`webp-encoder.ts`** — WASM WebP encoder wrapper (`@jsquash/webp`), used because Safari/iOS can't encode WebP via `canvas.toBlob`.
 
 ### Key Design Patterns

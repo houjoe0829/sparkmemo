@@ -915,7 +915,7 @@ test('settings and folder pickers suppress hover hints without losing folder sel
     const { root, plugin } = setup({ language: locale });
     assert.ok(root.classes.has('jp-no-tooltip'));
     await tabs(root)[1].click();
-    const buttons = root.querySelectorAll('button').filter(el => el.textContent === '📁');
+    const buttons = root.querySelectorAll('button').filter(el => el.classes.has('jp-settings-folder-btn'));
     assert.equal(buttons.length, 2);
     for (const button of buttons) {
       assert.equal(button.getAttribute('aria-label'), t('settings.folderPicker.tooltip'));

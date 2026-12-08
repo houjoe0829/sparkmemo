@@ -9,6 +9,7 @@ import {
   WorkspaceLeaf,
 } from 'obsidian';
 import {
+  Annotation,
   EditorState,
   Extension,
   Prec,
@@ -50,6 +51,8 @@ import { initializeGeocoding } from './geocode';
 
 /** Effect that forces decoration recomputation after settings change. */
 const forceUpdateEffect = StateEffect.define<null>();
+/** Marks internal structural edits (such as Tab indent) that are allowed to remove a timestamp. */
+const allowTimestampEdit = Annotation.define<boolean>();
 
 // ── Plugin ──────────────────────────────────────────────────────────────────
 
@@ -208,7 +211,7 @@ export default class SparkMemoPlugin extends Plugin {
     const readonlyFilter = EditorState.transactionFilter.of(
       (tr: Transaction) => {
         const settings = getSettings();
-        if (!settings.readonlyTimestamps || !tr.docChanged) return tr;
+        if (!settings.readonlyTimestamps || !tr.docChanged || tr.annotation(allowTimestampEdit)) return tr;
 
         const timestamps = getTimestampRanges(
           tr.startState.doc.toString(),
@@ -363,6 +366,7 @@ export default class SparkMemoPlugin extends Plugin {
                 changes,
                 selection: { anchor: line.from + 1 + markerAndSpace.length },
                 scrollIntoView: true,
+                annotations: allowTimestampEdit.of(true),
               }),
             );
 
