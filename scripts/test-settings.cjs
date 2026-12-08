@@ -41,6 +41,7 @@ class Element {
   }
   createDiv(opts) { return this.createEl('div', opts); }
   createSpan(opts) { return this.createEl('span', opts); }
+  appendChild(child) { this.children.push(child); return child; }
   addClass(...names) { names.forEach(name => this.classes.add(name)); }
   removeClass(...names) { names.forEach(name => this.classes.delete(name)); }
   toggleClass(name, enabled) { if (enabled) this.classes.add(name); else this.classes.delete(name); }
@@ -127,6 +128,7 @@ class Menu {
   }
 }
 class TFolder { constructor(path) { this.path = path; } }
+class TFile { constructor(path) { this.path = path; } }
 class FuzzySuggestModal {
   constructor() { this.modalEl = new Element(); }
   setPlaceholder(value) { this.placeholder = value; }
@@ -151,14 +153,14 @@ class TestModal {
 const clipboardWrites = [], openedUrls = [];
 let clipboardError = null, emailOpenError = null;
 const obsidian = {
-  Setting, Menu, TFolder, FuzzySuggestModal, ButtonComponent: Button, normalizePath: path => path,
+  Setting, Menu, TFolder, TFile, FuzzySuggestModal, ButtonComponent: Button, normalizePath: path => path,
   Platform: { isMacOS: true, isMobile: false, isIosApp: false },
   Scope: class {
     constructor(parent) { this.parent = parent; this.bindings = []; }
     register(modifiers, key, callback) { this.bindings.push({ modifiers, key, callback }); }
   },
   Plugin: class { constructor(app) { this.app = app; } },
-  Component: class {}, ItemView: class {}, Modal: TestModal, MarkdownView: class {},
+  Component: class { load() {} unload() {} }, ItemView: class {}, Modal: TestModal, MarkdownView: class {},
   PluginSettingTab: class {
     constructor(app) { this.app = app; this.containerEl = new Element(); }
   },
@@ -896,18 +898,28 @@ test('all toolbar tabs, tag/location controls and search actions keep accessible
     const view = Object.create(JournalCaptureView.prototype);
     const root = new Element(); view.buildTabBar(root);
     const buttons = root.querySelectorAll('button');
-    assert.equal(buttons.length, 11);
+    assert.equal(buttons.length, 12);
     for (const button of buttons) {
       assert.ok(button.getAttribute('aria-label'), button.textContent);
       assert.equal(button.getAttribute('title'), undefined);
       assert.equal(button.getAttribute('data-tooltip-position'), undefined);
     }
     assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
+    assert.equal(view.randomMemoBtn.icon, 'dice');
+    assert.equal(view.searchClearBtn.getAttribute('aria-label'), t('search.clearQuery'));
+    assert.equal(view.searchClearBtn.icon, 'x');
+    assert.ok(view.searchClearBtn.classes.has('is-hidden'));
     view.searchInputEl.value = 'memo'; view.updateSearchActionBtn();
-    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.clearQuery'));
-    assert.equal(view.randomMemoBtn.icon, 'x'); assert.equal(view.randomMemoBtn.getAttribute('title'), undefined);
+    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
+    assert.equal(view.randomMemoBtn.icon, 'dice');
+    assert.equal(view.randomMemoBtn.getAttribute('title'), undefined);
+    assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
+    assert.equal(view.searchClearBtn.icon, 'x');
+    assert.equal(view.searchClearBtn.getAttribute('title'), undefined);
     view.searchInputEl.value = ''; view.updateSearchActionBtn();
-    assert.equal(view.randomMemoBtn.icon, 'dice'); assert.equal(view.randomMemoBtn.getAttribute('title'), undefined);
+    assert.equal(view.randomMemoBtn.icon, 'dice');
+    assert.equal(view.randomMemoBtn.getAttribute('title'), undefined);
+    assert.ok(view.searchClearBtn.classes.has('is-hidden'));
   }
 });
 test('settings and folder pickers suppress hover hints without losing folder selection or localized names', async () => {
@@ -1015,7 +1027,11 @@ test('random memo heading shares the search dice glyph without adding another ra
   for (const locale of ['zh', 'zh-TW', 'en', 'ja']) {
     setup(); setLanguage(locale);
     const view = Object.create(JournalCaptureView.prototype);
-    view.randomMemoBtn = new Element('button'); view.searchInputEl = { value: '' }; view.updateSearchActionBtn();
+    view.searchClearBtn = new Element('button'); view.searchClearBtn.icon = 'x';
+    view.searchClearBtn.setAttr('aria-label', t('search.clearQuery'));
+    view.randomMemoBtn = new Element('button'); view.randomMemoBtn.icon = 'dice';
+    view.randomMemoBtn.setAttr('aria-label', t('search.randomMemo'));
+    view.searchInputEl = { value: '' }; view.updateSearchActionBtn();
     const day = { date: moment('2024-12-09'), el: new Element(), filePath: 'daily/2024-12-09.md', scope: { register() {} } };
     const entry = { timestamp: '14:46', text: 'Memo text', lineIndex: 1 };
     view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
@@ -1035,8 +1051,11 @@ test('random memo heading shares the search dice glyph without adding another ra
     assert.equal(buttons[0].icon, 'crosshair'); await buttons[0].click();
     assert.deepEqual(actions, ['capture']); assert.equal(view.currentDate.format('YYYY-MM-DD'), '2024-12-09');
     view.searchInputEl.value = 'find'; view.updateSearchActionBtn();
-    assert.equal(view.randomMemoBtn.icon, 'x'); assert.equal(marker.icon, 'dice');
-    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.clearQuery'));
+    assert.equal(view.randomMemoBtn.icon, 'dice'); assert.equal(marker.icon, 'dice');
+    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
+    assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
+    assert.equal(view.searchClearBtn.icon, 'x');
+    assert.equal(view.searchClearBtn.getAttribute('aria-label'), t('search.clearQuery'));
   }
 });
 test('random heading dice keeps the existing header anchor and matches search icon size with mobile-safe SVG sizing', () => {
@@ -2095,6 +2114,203 @@ test('attachment callbacks stay synchronous and report rejected operations witho
   await Promise.resolve(); await Promise.resolve();
   assert.equal(notices.length, previous + 1);
   assert.ok(notices.at(-1).includes('test attachment failure'));
+});
+
+test('clearing search via button, Escape, or backspace restores the previous random memo without rerolling', async () => {
+  const moment = require('moment');
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  try {
+    setup();
+    const view = Object.create(JournalCaptureView.prototype);
+    const root = new Element();
+    view.buildTabBar(root);
+    view.timelineEl = new Element();
+    view.timelineScrollEl = new Element();
+    view.timelineScrollEl.scrollTop = 42;
+    view.days = [];
+    view.currentTab = 'search';
+    view.searchActive = true;
+    view.searchComposing = false;
+    view.searchVersion = 0;
+    view.searchQuery = '';
+    view.searchFileQueue = [];
+    view.searchCursor = 0;
+    view.showingRandomMemo = false;
+    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+    const cachedFile = new TFile('Daily/2024-12-09.md');
+    let fileContent = '## Memo\n- 14:46 Previous random memo\n';
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => (p === cachedFile.path ? cachedFile : null),
+        cachedRead: async f => { assert.equal(f, cachedFile); return fileContent; },
+      },
+    };
+    const rendered = [];
+    view.renderRandomMemoContent = (day, entry) => { rendered.push({ path: day.filePath, entry }); };
+    let rerolls = 0;
+    view.showRandomMemo = async () => {
+      rerolls++;
+      view.searchQuery = '';
+      view.searchInputEl.value = '';
+      view.updateSearchActionBtn();
+      view.lastRandomMemo = {
+        filePath: cachedFile.path,
+        date: moment('2024-12-09'),
+        entry: { timestamp: '14:46', text: 'Previous random memo', lineIndex: 1 },
+      };
+      view.renderRandomMemoDay(moment('2024-12-09'), cachedFile.path, view.lastRandomMemo.entry);
+    };
+
+    await view.showRandomMemo();
+    assert.equal(rerolls, 1);
+    assert.equal(rendered.length, 1);
+    assert.equal(view.showingRandomMemo, true);
+
+    // Clear via button after typing a query
+    view.searchInputEl.value = 'query';
+    (view.searchInputEl.listeners.input || []).forEach(fn => fn({}));
+    assert.equal(view.showingRandomMemo, false);
+    assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
+    assert.equal(view.randomMemoBtn.icon, 'dice');
+    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
+
+    await view.searchClearBtn.click();
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(rerolls, 1);
+    assert.equal(rendered.length, 2);
+    assert.equal(rendered.at(-1).entry.text, 'Previous random memo');
+    assert.ok(view.searchClearBtn.classes.has('is-hidden'));
+    assert.equal(view.randomMemoBtn.icon, 'dice');
+    assert.equal(view.showingRandomMemo, true);
+    assert.equal(view.timelineScrollEl.scrollTop, 0);
+
+    // Clear via Escape key
+    view.searchInputEl.value = 'another';
+    (view.searchInputEl.listeners.input || []).forEach(fn => fn({}));
+    const esc = view.searchInputEl.key('Escape');
+    assert.equal(esc.prevented, true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(rerolls, 1);
+    assert.equal(rendered.length, 3);
+    assert.equal(view.searchInputEl.value, '');
+    assert.ok(view.searchClearBtn.classes.has('is-hidden'));
+
+    // Clear via manual backspace input
+    view.searchInputEl.value = 'typed';
+    (view.searchInputEl.listeners.input || []).forEach(fn => fn({}));
+    assert.equal(view.showingRandomMemo, false);
+    view.searchInputEl.value = '';
+    (view.searchInputEl.listeners.input || []).forEach(fn => fn({}));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(rerolls, 1);
+    assert.equal(rendered.length, 4);
+    assert.ok(view.searchClearBtn.classes.has('is-hidden'));
+  } finally {
+    obsidian.moment = stub;
+  }
+});
+
+test('clearing search rolls a new random memo when no cached random memo exists or the entry was deleted', async () => {
+  const moment = require('moment');
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  try {
+    setup();
+    const view = Object.create(JournalCaptureView.prototype);
+    const root = new Element();
+    view.buildTabBar(root);
+    view.timelineEl = new Element();
+    view.timelineScrollEl = new Element();
+    view.days = [];
+    view.currentTab = 'search';
+    view.searchActive = true;
+    view.searchComposing = false;
+    view.searchVersion = 0;
+    view.searchQuery = 'find';
+    view.searchFileQueue = [];
+    view.searchCursor = 0;
+    view.showingRandomMemo = false;
+    view.lastRandomMemo = null;
+    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+    const cachedFile = new TFile('Daily/2024-12-09.md');
+    let fileContent = '## Memo\n- 14:46 Still here\n';
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => (p === cachedFile.path ? cachedFile : null),
+        cachedRead: async () => fileContent,
+      },
+    };
+    let rerolls = 0;
+    view.showRandomMemo = async () => { rerolls++; };
+
+    // No cached random memo -> falls back to rolling a new one
+    view.searchInputEl.value = 'find';
+    await view.searchClearBtn.click();
+    await Promise.resolve();
+    assert.equal(rerolls, 1);
+
+    // Cached entry deleted from note -> falls back to rolling a new one
+    view.lastRandomMemo = {
+      filePath: cachedFile.path,
+      date: moment('2024-12-09'),
+      entry: { timestamp: '14:46', text: 'Deleted entry', lineIndex: 1 },
+    };
+    fileContent = '## Memo\n- 15:00 Different entry\n';
+    view.searchInputEl.value = 'find';
+    await view.searchClearBtn.click();
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(rerolls, 2);
+    assert.equal(view.lastRandomMemo, null);
+  } finally {
+    obsidian.moment = stub;
+  }
+});
+
+test('clicking dice button while a search query is active clears the query and rolls a new random memo', async () => {
+  setup();
+  const view = Object.create(JournalCaptureView.prototype);
+  const root = new Element();
+  view.buildTabBar(root);
+  view.timelineEl = new Element();
+  view.timelineScrollEl = new Element();
+  view.days = [];
+  view.currentTab = 'search';
+  view.searchActive = true;
+  view.searchVersion = 0;
+  view.searchQuery = 'hello';
+  view.searchInputEl.value = 'hello';
+  view.updateSearchActionBtn();
+  assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
+
+  // Clicking dice clears input and calls showRandomMemo without hitting Daily Notes plugin
+  view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+  view.app = { internalPlugins: { plugins: {} } };
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  try {
+    runtimeWindow.app.internalPlugins = { plugins: {} };
+    await view.randomMemoBtn.click();
+    assert.equal(view.searchInputEl.value, '');
+    assert.equal(view.searchQuery, '');
+    assert.ok(view.searchClearBtn.classes.has('is-hidden'));
+    assert.equal(view.randomMemoBtn.icon, 'dice');
+  } finally {
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+  }
+});
+
+test('markEndOfTimeline and resetTimelineSentinel keep the same sentinel element instance for observer stability', () => {
+  const view = Object.create(JournalCaptureView.prototype);
+  const sentinel = new Element('div', { cls: 'jp-timeline-sentinel' });
+  view.sentinelEl = sentinel;
+  view.markEndOfTimeline();
+  assert.equal(view.sentinelEl, sentinel);
+  assert.ok(!sentinel.classes.has('jp-timeline-sentinel'));
+  assert.ok(sentinel.classes.has('jp-timeline-end'));
+  view.resetTimelineSentinel();
+  assert.equal(view.sentinelEl, sentinel);
+  assert.ok(!sentinel.classes.has('jp-timeline-end'));
+  assert.ok(sentinel.classes.has('jp-timeline-sentinel'));
 });
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

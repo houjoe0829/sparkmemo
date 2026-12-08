@@ -2136,6 +2136,47 @@
 .jp-search-input::placeholder {
   color: var(--text-faint);
 }
+.jp-search-bar-clear-btn {
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn {
+  flex-shrink: 0;
+  flex-grow: 0;
+  box-sizing: border-box;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  max-width: 22px;
+  max-height: 22px;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  border-radius: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn.is-hidden {
+  display: none;
+}
+.jp-search-bar-clear-btn:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn svg {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+  flex-shrink: 0;
+  display: inline-block;
+}
 .jp-search-bar-random-btn {
   align-items: center;
   justify-content: center;
@@ -3376,6 +3417,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
 .jp-cal-nav-btn:active,
 .jp-location-view-btn:active,
 .jp-location-back-btn:active,
+.jp-search-bar-clear-btn:active,
 .jp-search-bar-random-btn:active,
 .jp-capture-plus-btn:active,
 .jp-capture-tag-btn:active,
@@ -3397,6 +3439,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   .jp-cal-nav-btn,
   .jp-location-back-btn,
   .jp-location-view-btn,
+  .jp-search-bar-clear-btn,
   .jp-search-bar-random-btn,
   .jp-capture-time-pill-clear,
   .jp-capture-attachment-remove,
@@ -3413,6 +3456,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   .jp-cal-nav-btn::after,
   .jp-location-back-btn::after,
   .jp-location-view-btn::after,
+  .jp-search-bar-clear-btn::after,
   .jp-search-bar-random-btn::after,
   .jp-capture-time-pill-clear::after,
   .jp-capture-attachment-remove::after,
@@ -3425,6 +3469,10 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
     content: '';
     position: absolute;
     inset: -6px;
+  }
+  .jp-search-bar-clear-btn::after,
+  .jp-search-bar-random-btn::after {
+    inset: -6px -3px;
   }
 }
 

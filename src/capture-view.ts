@@ -199,12 +199,16 @@ export class JournalCaptureView extends ItemView {
   // Search state
   private searchBarEl!: HTMLElement;
   private searchInputEl!: HTMLInputElement;
+  private searchClearBtn!: HTMLButtonElement;
   private randomMemoBtn!: HTMLButtonElement;
   private searchActive = false;
   private searchComposing = false;
   private searchDebounceTimer: number | null = null;
   private searchQuery = '';
   private searchVersion = 0;
+  private searchLoadingVersion: number | null = null;
+  private showingRandomMemo = false;
+  private lastRandomMemo: { filePath: string; date: Moment; entry: JournalEntry } | null = null;
   /** All daily note files sorted newest→oldest, set at search start. */
   private searchFileQueue: TFile[] = [];
   /** Index into searchFileQueue: next file to scan in loadMoreSearchResults. */
@@ -729,12 +733,22 @@ export class JournalCaptureView extends ItemView {
     const scheduleSearch = () => {
       const q = this.searchInputEl.value.trim();
       this.searchQuery = q;
-      if (this.searchDebounceTimer !== null) window.clearTimeout(this.searchDebounceTimer);
+      this.updateSearchActionBtn();
+      if (this.searchDebounceTimer !== null) {
+        window.clearTimeout(this.searchDebounceTimer);
+        this.searchDebounceTimer = null;
+      }
+      if (q.length === 0) {
+        if (!this.showingRandomMemo) {
+          void this.restoreOrShowRandomMemo();
+        }
+        return;
+      }
+      this.showingRandomMemo = false;
       this.searchDebounceTimer = window.setTimeout(() => {
         this.searchDebounceTimer = null;
         void this.runSearch(this.searchQuery);
       }, 300);
-      this.updateSearchActionBtn();
     };
     this.searchInputEl.addEventListener('compositionstart', () => {
       this.searchComposing = true;
@@ -750,14 +764,30 @@ export class JournalCaptureView extends ItemView {
       }
       scheduleSearch();
     });
+    this.searchInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !this.searchComposing && this.searchInputEl.value.length > 0) {
+        e.preventDefault();
+        this.clearSearchQuery();
+      }
+    });
+
+    this.searchClearBtn = this.searchBarEl.createEl('button', {
+      cls: 'jp-search-bar-clear-btn is-hidden',
+      attr: { 'aria-label': t('search.clearQuery') },
+    });
+    setIcon(this.searchClearBtn, 'x');
+    this.searchClearBtn.addEventListener('click', () => {
+      this.clearSearchQuery();
+    });
 
     this.randomMemoBtn = this.searchBarEl.createEl('button', {
       cls: 'jp-search-bar-random-btn',
+      attr: { 'aria-label': t('search.randomMemo') },
     });
+    setIcon(this.randomMemoBtn, 'dice');
     this.updateSearchActionBtn();
     this.randomMemoBtn.addEventListener('click', () => {
-      if (this.searchInputEl.value.length > 0) this.clearSearchQuery();
-      else void this.showRandomMemo();
+      void this.showRandomMemo();
     });
 
     // Tag bar — collapsed by default, shown when the tag tab is active
@@ -870,6 +900,17 @@ export class JournalCaptureView extends ItemView {
     this.locationTabBtn.toggleClass('is-active', tab === 'location');
     this.tagAggTabBtn.toggleClass('is-active', tab === 'tag');
 
+    // Always clean up search state when leaving the search tab
+    if (tab !== 'search' && (this.searchActive || prevTab === 'search')) {
+      this.searchActive = false;
+      this.showingRandomMemo = false;
+      this.searchVersion++;
+      if (this.searchDebounceTimer !== null) {
+        window.clearTimeout(this.searchDebounceTimer);
+        this.searchDebounceTimer = null;
+      }
+    }
+
     if (tab === 'search') {
       this.capturePaneEl.show();
       this.statsPaneEl.hide();
@@ -903,14 +944,6 @@ export class JournalCaptureView extends ItemView {
       this.locationBarEl.hide();
       this.tagAggBarEl.hide();
 
-      // Always clean up search state when returning to capture
-      if (this.searchActive || prevTab === 'search') {
-        this.searchActive = false;
-        if (this.searchDebounceTimer !== null) {
-          window.clearTimeout(this.searchDebounceTimer);
-          this.searchDebounceTimer = null;
-        }
-      }
       // Rebuild if coming from any non-capture tab, or if timeline looks stale
       // (e.g. capture → search → capture leaves search content in timelineEl)
       if (prevTab !== 'capture') {
@@ -994,19 +1027,22 @@ export class JournalCaptureView extends ItemView {
   private async runSearch(query: string) {
     if (!this.searchActive) return;
 
+    if (query.length === 0) {
+      await this.restoreOrShowRandomMemo();
+      return;
+    }
+
     // Version stamp — any newer call invalidates this one
     const version = ++this.searchVersion;
 
+    this.showingRandomMemo = false;
     this.disposeDays();
     this.timelineEl.empty();
+    this.resetTimelineSentinel();
     this.exhausted = false;
     this.searchFileQueue = [];
     this.searchCursor = 0;
-
-    if (query.length === 0) {
-      this.renderTopLevelMessage(t('search.typeToSearch'));
-      return;
-    }
+    if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
 
     if (!appHasDailyNotesPluginLoaded()) {
       this.renderTopLevelMessage(t('notice.dailyNotesRequired'));
@@ -1034,12 +1070,14 @@ export class JournalCaptureView extends ItemView {
 
   /** Scan the next batch of files in searchFileQueue and append matching days. */
   private async loadMoreSearchResults(): Promise<void> {
-    if (!this.searchActive || this.loadingMore) return;
+    const version = this.searchVersion;
+    if (!this.searchActive) return;
+    if (this.loadingMore && this.searchLoadingVersion === version) return;
     // No queue built yet (user hasn't typed anything) — do nothing
     if (this.searchFileQueue.length === 0) return;
     this.loadingMore = true;
+    this.searchLoadingVersion = version;
 
-    const version = this.searchVersion;
     const query = this.searchQuery;
     const lower = query.toLowerCase();
     const batchSize = 20;
@@ -1055,6 +1093,7 @@ export class JournalCaptureView extends ItemView {
 
         try {
           const content = await this.app.vault.cachedRead(file);
+          if (!this.searchActive || this.searchVersion !== version) return;
           const section = findSection(
             content,
             this.plugin.settings.targetHeading,
@@ -1085,7 +1124,7 @@ export class JournalCaptureView extends ItemView {
         }
       }
 
-      if (this.searchVersion !== version) return;
+      if (!this.searchActive || this.searchVersion !== version) return;
 
       if (this.searchCursor >= this.searchFileQueue.length) {
         this.exhausted = true;
@@ -1097,7 +1136,10 @@ export class JournalCaptureView extends ItemView {
         }
       }
     } finally {
-      this.loadingMore = false;
+      if (this.searchLoadingVersion === version) {
+        this.loadingMore = false;
+        this.searchLoadingVersion = null;
+      }
     }
   }
 
@@ -4402,6 +4444,7 @@ export class JournalCaptureView extends ItemView {
 
     this.disposeDays();
     this.timelineEl.empty();
+    this.resetTimelineSentinel();
 
     // No-plugin guard
     if (!appHasDailyNotesPluginLoaded()) {
@@ -5973,12 +6016,17 @@ export class JournalCaptureView extends ItemView {
   }
 
   private markEndOfTimeline() {
-    // Replace sentinel functionality with a static end marker
-    // No visible text: the panel shows one day at a time, so an
-    // "end of timeline" hint under every day carries no information.
-    const end = createDiv({ cls: 'jp-timeline-end' });
-    this.sentinelEl.replaceWith(end);
-    this.sentinelEl = end;
+    // Switch the existing sentinel element into the static end marker without replacing it,
+    // so IntersectionObserver keeps watching the same node across subsequent searches.
+    if (!this.sentinelEl) return;
+    this.sentinelEl.classList.remove('jp-timeline-sentinel');
+    this.sentinelEl.classList.add('jp-timeline-end');
+  }
+
+  private resetTimelineSentinel() {
+    if (!this.sentinelEl) return;
+    this.sentinelEl.classList.remove('jp-timeline-end');
+    this.sentinelEl.classList.add('jp-timeline-sentinel');
   }
 
   private setupIntersectionObserver() {
@@ -6005,32 +6053,127 @@ export class JournalCaptureView extends ItemView {
 
   // ── Random memo (search tab) ────────────────────────────────────────────
 
-  /** Search bar's right-hand button: clear when there's a query, dice when empty. */
+  /** Search bar clear button visibility: shown when the input has text, hidden when empty. */
   private updateSearchActionBtn(): void {
-    if (!this.randomMemoBtn) return;
-    const hasQuery = this.searchInputEl.value.length > 0;
-    const label = hasQuery ? t('search.clearQuery') : t('search.randomMemo');
-    this.randomMemoBtn.empty();
-    setIcon(this.randomMemoBtn, hasQuery ? 'x' : 'dice');
-    this.randomMemoBtn.setAttr('aria-label', label);
+    if (!this.searchClearBtn) return;
+    const hasInput = this.searchInputEl.value.length > 0;
+    if (hasInput) this.searchClearBtn.classList.remove('is-hidden');
+    else this.searchClearBtn.classList.add('is-hidden');
   }
 
-  /** Clear the query and return the search tab to its empty state. */
+  /** Clear the query and return the search tab to the previous random memo (or roll a new one). */
   private clearSearchQuery(): void {
     if (this.searchDebounceTimer !== null) {
       window.clearTimeout(this.searchDebounceTimer);
       this.searchDebounceTimer = null;
     }
+    this.searchComposing = false;
     this.searchInputEl.value = '';
     this.searchQuery = '';
     this.updateSearchActionBtn();
     this.searchInputEl.focus();
-    void this.runSearch('');
+    void this.restoreOrShowRandomMemo();
+  }
+
+  private renderRandomMemoDay(date: Moment, filePath: string, entry: JournalEntry): void {
+    this.disposeDays();
+    this.timelineEl.empty();
+
+    const day: DaySection = {
+      date: date.clone().startOf('day'),
+      el: createDiv({ cls: 'jp-timeline-day' }),
+      scope: new Component(),
+      filePath,
+    };
+    day.scope.load();
+    this.renderRandomMemoContent(day, entry);
+    this.timelineEl.appendChild(day.el);
+    this.days.push(day);
+    this.showingRandomMemo = true;
+    if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
+  }
+
+  /** Restore the random memo that was showing before searching, or roll a new one if unavailable. */
+  private async restoreOrShowRandomMemo(): Promise<void> {
+    if (!this.searchActive || this.currentTab !== 'search') return;
+    if (this.searchDebounceTimer !== null) {
+      window.clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = null;
+    }
+
+    const version = ++this.searchVersion;
+    this.exhausted = true;
+    this.searchFileQueue = [];
+    this.searchCursor = 0;
+    this.showingRandomMemo = false;
+    if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
+
+    const cached = this.lastRandomMemo;
+    if (cached) {
+      const abstractFile = this.app.vault.getAbstractFileByPath(cached.filePath);
+      if (abstractFile instanceof TFile) {
+        try {
+          const content = await this.app.vault.cachedRead(abstractFile);
+          if (!this.searchActive || this.currentTab !== 'search' || this.searchVersion !== version) return;
+          const section = findSection(
+            content,
+            this.plugin.settings.targetHeading,
+            this.plugin.settings.headingLevel,
+          );
+          if (section) {
+            const text = content.slice(section.from, section.to);
+            let entries = parseJournalEntries(text, this.plugin.settings.timestampPattern);
+            if (entries.length === 0) entries = this.parseLooseEntries(text);
+            const matched =
+              entries.find(
+                e =>
+                  e.timestamp === cached.entry.timestamp &&
+                  e.text === cached.entry.text &&
+                  e.lineIndex === cached.entry.lineIndex,
+              ) ??
+              entries.find(
+                e => e.timestamp === cached.entry.timestamp && e.text === cached.entry.text,
+              );
+            if (matched) {
+              this.lastRandomMemo = {
+                filePath: abstractFile.path,
+                date: cached.date.clone().startOf('day'),
+                entry: matched,
+              };
+              this.renderRandomMemoDay(cached.date, abstractFile.path, matched);
+              return;
+            }
+          }
+        } catch (err) {
+          console.error('[Spark Memo] restore random memo failed', err);
+          if (!this.searchActive || this.currentTab !== 'search' || this.searchVersion !== version) return;
+        }
+      }
+    }
+
+    this.lastRandomMemo = null;
+    return this.showRandomMemo();
   }
 
   /** Pick a random entry from a random past daily note and render it in the search timeline. */
   private async showRandomMemo(): Promise<void> {
+    if (this.searchDebounceTimer !== null) {
+      window.clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = null;
+    }
+    const version = ++this.searchVersion;
+    this.searchComposing = false;
+    this.searchQuery = '';
+    this.searchInputEl.value = '';
+    this.updateSearchActionBtn();
+    this.exhausted = true;
+    this.searchFileQueue = [];
+    this.searchCursor = 0;
+    this.showingRandomMemo = false;
+    if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
+
     if (!appHasDailyNotesPluginLoaded()) {
+      this.lastRandomMemo = null;
       this.disposeDays();
       this.timelineEl.empty();
       this.renderTopLevelMessage(t('notice.dailyNotesRequired'));
@@ -6046,29 +6189,24 @@ export class JournalCaptureView extends ItemView {
     });
 
     if (pool.length === 0) {
+      this.lastRandomMemo = null;
       this.disposeDays();
       this.timelineEl.empty();
       this.renderTopLevelMessage(t('search.noPastEntries'));
       return;
     }
 
-    // Leave normal search mode — clear query/input and switch into random mode
-    this.searchQuery = '';
-    this.searchInputEl.value = '';
-    this.updateSearchActionBtn();
-    this.exhausted = true;
-    this.searchFileQueue = [];
-    this.searchCursor = 0;
-
     let entry: JournalEntry | null = null;
     let pickedFile: TFile | null = null;
     let pickedDate: Moment | null = null;
 
     while (pool.length > 0 && !entry) {
+      if (!this.searchActive || this.currentTab !== 'search' || this.searchVersion !== version) return;
       const idx = Math.floor(Math.random() * pool.length);
       const file = pool.splice(idx, 1)[0];
       try {
         const content = await this.app.vault.cachedRead(file);
+        if (!this.searchActive || this.currentTab !== 'search' || this.searchVersion !== version) return;
         const section = findSection(content, this.plugin.settings.targetHeading, this.plugin.settings.headingLevel);
         if (!section) continue;
         const text = content.slice(section.from, section.to);
@@ -6083,24 +6221,22 @@ export class JournalCaptureView extends ItemView {
       }
     }
 
-    this.disposeDays();
-    this.timelineEl.empty();
+    if (!this.searchActive || this.currentTab !== 'search' || this.searchVersion !== version) return;
 
     if (!entry || !pickedFile || !pickedDate) {
+      this.lastRandomMemo = null;
+      this.disposeDays();
+      this.timelineEl.empty();
       this.renderTopLevelMessage(t('search.noRandomMemo'));
       return;
     }
 
-    const day: DaySection = {
-      date: pickedDate,
-      el: createDiv({ cls: 'jp-timeline-day' }),
-      scope: new Component(),
+    this.lastRandomMemo = {
       filePath: pickedFile.path,
+      date: pickedDate.clone().startOf('day'),
+      entry,
     };
-    day.scope.load();
-    this.renderRandomMemoContent(day, entry);
-    this.timelineEl.appendChild(day.el);
-    this.days.push(day);
+    this.renderRandomMemoDay(pickedDate, pickedFile.path, entry);
   }
 
   /** Render a single randomly-picked entry. Re-roll lives in the search bar's dice button, not here. */
