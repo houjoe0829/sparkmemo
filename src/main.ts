@@ -91,6 +91,9 @@ export default class SparkMemoPlugin extends Plugin {
     const existing = this.app.workspace.getLeavesOfType(CAPTURE_VIEW_TYPE);
     if (existing.length > 0) {
       void this.app.workspace.revealLeaf(existing[0]);
+      if (existing[0].view instanceof JournalCaptureView) {
+        existing[0].view.syncForCurrentDay();
+      }
       return;
     }
     const leaf: WorkspaceLeaf | null = Platform.isMobile

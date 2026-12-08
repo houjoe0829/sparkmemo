@@ -100,6 +100,22 @@ import { isMyClaudianAvailable, openMemoInMyClaudian } from './myclaudian-bridge
 
 export const CAPTURE_VIEW_TYPE = 'spark-memo-capture-view';
 
+/** Delay until shortly after local midnight, capped at 60s so sleep/wake stays bounded. */
+export function computeNextRolloverDelay(now: Date = new Date()): number {
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 250);
+  const msUntilMidnight = Math.max(1000, nextMidnight.getTime() - now.getTime());
+  return Math.min(msUntilMidnight, 60_000);
+}
+
+/** Guard against minimal Moment test doubles that only stub `{ year() }`. */
+function safeTodayMoment(): Moment | null {
+  const raw: unknown = createMoment();
+  if (raw !== null && typeof raw === 'object' && 'startOf' in raw && typeof raw.startOf === 'function') {
+    return (raw as Moment).startOf('day');
+  }
+  return null;
+}
+
 /**
  * Which "delete" action the context menu picked. Surfacing this as a type
  * (instead of two booleans) keeps `executeDelete` and the confirm modal
@@ -396,6 +412,8 @@ export class JournalCaptureView extends ItemView {
   private days: DaySection[] = [];
   /** The single day currently shown in the capture timeline. Changed via the prev/next/calendar nav. */
   private currentDate: Moment = createMoment().startOf('day');
+  /** Most recent calendar day observed as "today", used to detect midnight/sleep rollover. */
+  private observedToday: Moment = createMoment().startOf('day');
   /** Day immediately older than the oldest loaded day; next `loadMore` starts here. */
   private nextProbeDate: Moment = createMoment().startOf('day').subtract(1, 'day');
   /** True once we've scanned far enough back that nothing earlier exists. */
@@ -406,6 +424,9 @@ export class JournalCaptureView extends ItemView {
   /** Hard floor: refuse to scan further back than this many days from today. */
   private readonly maxLookbackDays = 365;
   private rerenderTimer: number | null = null;
+  private rebuildVersion = 0;
+  private dateRolloverTimer: number | null = null;
+  private dateRolloverClosed = false;
   private intersectionObs: IntersectionObserver | null = null;
 
   // ── Quick-record via URL scheme ──────────────────────────────────────────
@@ -558,6 +579,8 @@ export class JournalCaptureView extends ItemView {
       }),
     );
 
+    this.dateRolloverClosed = false;
+    this.setupDateRolloverWatcher();
     await this.fullRebuild();
     this.setupIntersectionObserver();
     this.setupMobileToolbarAutoHide();
@@ -575,6 +598,11 @@ export class JournalCaptureView extends ItemView {
     this.closeRecordingFn = null;
     this.startRecordingFn = null;
     this.zenClosed = true;
+    this.dateRolloverClosed = true;
+    if (this.dateRolloverTimer !== null) {
+      window.clearTimeout(this.dateRolloverTimer);
+      this.dateRolloverTimer = null;
+    }
     this.capturePlaceholder?.dispose();
     this.capturePlaceholder = null;
     this.zenTransition?.();
@@ -833,6 +861,7 @@ export class JournalCaptureView extends ItemView {
       // Rebuild if coming from any non-capture tab, or if timeline looks stale
       // (e.g. capture → search → capture leaves search content in timelineEl)
       if (prevTab !== 'capture') {
+        if (!this.editingEntry) this.reconcileCurrentDay();
         void this.fullRebuild();
       }
     } else if (tab === 'location') {
@@ -3380,6 +3409,7 @@ export class JournalCaptureView extends ItemView {
     const next = this.currentDate.clone().add(delta, 'day');
     if (delta > 0 && next.isAfter(today, 'day')) return;
     if (delta < 0 && today.diff(next, 'days') > this.maxLookbackDays) return;
+    this.markObservedToday(today);
     this.currentDate = next;
     void this.fullRebuild();
   }
@@ -3405,6 +3435,7 @@ export class JournalCaptureView extends ItemView {
       this.currentDate,
       monthStart => this.getMonthEntryDays(monthStart),
       date => {
+        this.markObservedToday();
         this.currentDate = date.clone().startOf('day');
         void this.fullRebuild();
       },
@@ -4078,9 +4109,129 @@ export class JournalCaptureView extends ItemView {
     }, 80);
   }
 
+  private markObservedToday(today?: Moment): void {
+    const resolved = today ?? safeTodayMoment();
+    if (resolved) this.observedToday = resolved.clone();
+  }
+
+  private setupDateRolloverWatcher(): void {
+    const doc = this.containerEl?.ownerDocument;
+    if (doc) {
+      this.registerDomEvent(doc, 'visibilitychange', () => {
+        if (doc.visibilityState === 'visible') this.syncForCurrentDay();
+      });
+    }
+    const win = doc?.defaultView;
+    if (win) {
+      this.registerDomEvent(win, 'focus', () => {
+        this.syncForCurrentDay();
+      });
+    }
+    if (this.app?.workspace?.on) {
+      this.registerEvent(
+        this.app.workspace.on('active-leaf-change', () => {
+          this.syncForCurrentDay();
+        }),
+      );
+      this.registerEvent(
+        this.app.workspace.on('layout-change', () => {
+          this.syncForCurrentDay();
+        }),
+      );
+    }
+    this.scheduleDateRolloverCheck();
+  }
+
+  private scheduleDateRolloverCheck(): void {
+    if (this.dateRolloverTimer !== null) {
+      window.clearTimeout(this.dateRolloverTimer);
+      this.dateRolloverTimer = null;
+    }
+    if (this.dateRolloverClosed) return;
+    const delay = computeNextRolloverDelay();
+    this.dateRolloverTimer = window.setTimeout(() => {
+      this.dateRolloverTimer = null;
+      if (this.dateRolloverClosed) return;
+      this.syncForCurrentDay();
+      this.scheduleDateRolloverCheck();
+    }, delay);
+  }
+
+  private reconcileCurrentDay(today?: Moment): {
+    rolledOver: boolean;
+    yearChanged: boolean;
+    dateChanged: boolean;
+  } {
+    const resolvedToday = today ?? safeTodayMoment();
+    if (!resolvedToday) {
+      return { rolledOver: false, yearChanged: false, dateChanged: false };
+    }
+    if (!this.observedToday) {
+      this.observedToday = resolvedToday.clone();
+      return { rolledOver: false, yearChanged: false, dateChanged: false };
+    }
+    if (resolvedToday.isSame(this.observedToday, 'day')) {
+      return { rolledOver: false, yearChanged: false, dateChanged: false };
+    }
+
+    const prevToday = this.observedToday;
+    const hasValidCurrent = this.currentDate && typeof this.currentDate.isSame === 'function';
+    const wasViewingToday = !hasValidCurrent || this.currentDate.isSame(prevToday, 'day');
+    const isFutureRelativeToNewToday = hasValidCurrent && this.currentDate.isAfter(resolvedToday, 'day');
+    this.observedToday = resolvedToday.clone();
+
+    let dateChanged = false;
+    if (wasViewingToday || isFutureRelativeToNewToday) {
+      this.currentDate = resolvedToday.clone();
+      dateChanged = true;
+    }
+
+    return {
+      rolledOver: true,
+      yearChanged: resolvedToday.year() !== prevToday.year(),
+      dateChanged,
+    };
+  }
+
+  /** Advance the view past midnight or sleep/wake rollover when following today, or refresh relative headers. */
+  public syncForCurrentDay(now?: Moment): boolean {
+    if (this.dateRolloverClosed || this.editingEntry) return false;
+    const today = now ? now.clone().startOf('day') : safeTodayMoment();
+    if (!today) return false;
+    const { rolledOver, yearChanged, dateChanged } = this.reconcileCurrentDay(today);
+    if (!rolledOver) return false;
+
+    if (this.pendingCaptureOverride) {
+      this.renderCaptureTimePill();
+    }
+    if (yearChanged && this.statsYearLabelEl) {
+      this.statsYearLabelEl.setText(t('stats.yearLabel', { year: String(today.year()) }));
+    }
+
+    if (this.currentTab === 'capture') {
+      if (this.rerenderTimer !== null) {
+        window.clearTimeout(this.rerenderTimer);
+        this.rerenderTimer = null;
+      }
+      void this.fullRebuild({ preserveScroll: !dateChanged });
+    } else if (this.currentTab === 'stats') {
+      if (this.allTimeStats && !this.statsLoading) {
+        this.renderStatsContent();
+      }
+    }
+
+    return true;
+  }
+
   // ── Full rebuild ────────────────────────────────────────────────────────
 
-  private async fullRebuild(): Promise<void> {
+  private async fullRebuild(options?: { preserveScroll?: boolean }): Promise<void> {
+    if (!this.editingEntry && this.observedToday) {
+      this.reconcileCurrentDay();
+    }
+    const version = (this.rebuildVersion = (this.rebuildVersion ?? 0) + 1);
+    const prevScroll = options?.preserveScroll && this.timelineScrollEl ? this.timelineScrollEl.scrollTop : 0;
+
     this.disposeDays();
     this.timelineEl.empty();
 
@@ -4097,6 +4248,10 @@ export class JournalCaptureView extends ItemView {
     this.loadingMore = false;
 
     const day = await this.buildDaySection(this.currentDate, /* allowEmpty */ true);
+    if (version !== this.rebuildVersion) {
+      day?.scope.unload();
+      return;
+    }
     if (day) {
       this.timelineEl.appendChild(day.el);
       this.days.push(day);
@@ -4106,7 +4261,7 @@ export class JournalCaptureView extends ItemView {
 
     // Land on the top of the day (its date header) rather than wherever the
     // previous day happened to leave the scroll position.
-    if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
+    if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = options?.preserveScroll ? prevScroll : 0;
   }
 
   /**
@@ -5571,6 +5726,7 @@ export class JournalCaptureView extends ItemView {
     });
     setIcon(jumpBtn, 'crosshair');
     jumpBtn.addEventListener('click', () => {
+      this.markObservedToday();
       this.currentDate = day.date.clone().startOf('day');
       if (this.currentTab === 'capture') {
         void this.fullRebuild();
@@ -6009,6 +6165,7 @@ export class JournalCaptureView extends ItemView {
 
         if (!isFuture) {
           cell.addEventListener('click', () => {
+            this.markObservedToday();
             this.currentDate = date.clone().startOf('day');
             if (this.currentTab === 'capture') {
               void this.fullRebuild();
@@ -6030,6 +6187,7 @@ export class JournalCaptureView extends ItemView {
     });
     setIcon(btn, 'crosshair');
     btn.addEventListener('click', () => {
+      this.markObservedToday();
       this.currentDate = day.date.clone().startOf('day');
       if (this.currentTab === 'capture') {
         void this.fullRebuild();
@@ -6514,6 +6672,7 @@ export class JournalCaptureView extends ItemView {
       // appear until we switch the view to that day and rebuild.
       const loadedDay = this.days.find(d => d.date.isSame(writtenDay, 'day'));
       if (!loadedDay) {
+        this.markObservedToday();
         this.currentDate = writtenDay.clone();
         await this.fullRebuild();
       }
