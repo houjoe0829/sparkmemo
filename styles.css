@@ -138,11 +138,13 @@
 .jp-timeline-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   contain: layout style;
-  /* overflow-y:auto forces overflow-x to clip too. The day-header dot has a
-     2px outer ring that would otherwise get clipped on the left edge, so we
-     nudge the scroll box 4px into the root's left padding. */
+  /* Lock horizontal overflow so touch scrolling stays vertical; overflow-y:auto
+     alone computes overflow-x to auto and allows sideways drift/bounce. The
+     day-header dot has a 2px outer ring that would otherwise get clipped on
+     the left edge, so we nudge the scroll box 4px into the root's left padding. */
   padding-left: 4px;
   margin-left: -4px;
   /* Scroll still works via trackpad/wheel — just hide the visible scrollbar. */
@@ -3473,6 +3475,12 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   .jp-search-bar-clear-btn::after,
   .jp-search-bar-random-btn::after {
     inset: -6px -3px;
+  }
+  /* Edge-aligned buttons inside .jp-timeline-scroll: avoid extending past the
+     right edge of the scroll container while keeping top/bottom/left padding. */
+  .jp-day-nav-btn:last-child::after,
+  .jp-timeline-open-btn::after {
+    right: 0;
   }
 }
 
