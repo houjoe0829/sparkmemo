@@ -323,7 +323,16 @@ const zh: TranslationDictionary = {
   "preview.errorDecodeFailed": "无法读取这张图片。",
   "preview.errorCanvasUnavailable": "当前无法转换图片。",
   "preview.errorEncodeFailed": "无法将这张图片转换为 PNG。",
-  "myclaudian.sendError": "❌ 发送到 Koda 失败：{{error}}"
+  "myclaudian.sendError": "❌ 发送到 Koda 失败：{{error}}",
+  "conflict.bannerSingle": "发现 1 个日记冲突副本（{{name}}）",
+  "conflict.bannerMultiple": "发现 {{count}} 个日记冲突副本",
+  "conflict.mergeAction": "一键合并",
+  "conflict.merging": "合并中…",
+  "conflict.openAction": "查看",
+  "conflict.mergedNotice": "已合并 {{files}} 个冲突副本（新增 {{added}} 条 memo），并将副本移至回收站",
+  "conflict.cleanedEmptyNotice": "已将 {{files}} 个无新增内容的冲突副本移至回收站",
+  "conflict.manualReviewNotice": "有 {{count}} 个冲突副本包含非 Memo 章节内容，已跳过并保留，请手动核对",
+  "conflict.mergeFailedNotice": "冲突合并失败：{{error}}"
 };
 
 export default zh;

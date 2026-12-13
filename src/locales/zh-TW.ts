@@ -323,7 +323,16 @@ const dictionary: TranslationDictionary = {
   "preview.errorDecodeFailed": "無法讀取這張圖片。",
   "preview.errorCanvasUnavailable": "目前無法轉換圖片。",
   "preview.errorEncodeFailed": "無法將這張圖片轉換為 PNG。",
-  "myclaudian.sendError": "❌ 傳送到 Koda 失敗：{{error}}"
+  "myclaudian.sendError": "❌ 傳送到 Koda 失敗：{{error}}",
+  "conflict.bannerSingle": "發現 1 個日記衝突副本（{{name}}）",
+  "conflict.bannerMultiple": "發現 {{count}} 個日記衝突副本",
+  "conflict.mergeAction": "一鍵合併",
+  "conflict.merging": "合併中…",
+  "conflict.openAction": "檢視",
+  "conflict.mergedNotice": "已合併 {{files}} 個衝突副本（新增 {{added}} 則 memo），並將副本移至垃圾桶",
+  "conflict.cleanedEmptyNotice": "已將 {{files}} 個無新增內容的衝突副本移至垃圾桶",
+  "conflict.manualReviewNotice": "有 {{count}} 個衝突副本包含非 Memo 區塊內容，已略過並保留，請手動核對",
+  "conflict.mergeFailedNotice": "衝突合併失敗：{{error}}"
 };
 
 export default dictionary;

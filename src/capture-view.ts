@@ -103,6 +103,10 @@ import type { TranslationKey } from './locales/en';
 import { LANGUAGE_PROFILES } from './languages';
 import { notice } from './notice';
 import { isMyClaudianAvailable, openMemoInMyClaudian } from './myclaudian-bridge';
+import {
+  extractPrimaryBasenameFromConflict,
+  planConflictMerge,
+} from './conflict-merge';
 
 export const CAPTURE_VIEW_TYPE = 'spark-memo-capture-view';
 
@@ -283,6 +287,13 @@ export class JournalCaptureView extends ItemView {
 
   // DOM references (capture pane)
   private inputCardEl!: HTMLElement;
+  private conflictBannerEl!: HTMLElement;
+  private conflictBannerTextEl!: HTMLElement;
+  private conflictMergeBtn!: HTMLButtonElement;
+  private conflictOpenBtn!: HTMLButtonElement;
+  private pendingConflicts: Array<{ conflictFile: TFile; primaryFile: TFile }> = [];
+  private conflictScanTimer: number | null = null;
+  private isMergingConflicts = false;
   private dayNavEl!: HTMLElement;
   private prevDayBtn!: HTMLButtonElement;
   private nextDayBtn!: HTMLButtonElement;
@@ -532,6 +543,7 @@ export class JournalCaptureView extends ItemView {
     this.registerDomEvent(this.inputCardEl, 'pointerleave', () => root.removeClass('jp-capture-card-hovered'));
     this.setupCapturePlaceholder();
     this.restoreSavedDraft();
+    this.buildConflictBanner(this.capturePaneEl);
     this.buildTimeline(this.capturePaneEl);
     this.buildZenExitButton(root as HTMLElement);
     // Apply before the first async render so a remembered Zen view never flashes the tabs.
@@ -569,6 +581,7 @@ export class JournalCaptureView extends ItemView {
       this.app.vault.on('create', file => {
         if (file instanceof TFile && file.extension === 'md') {
           this.scheduleFullRebuild();
+          this.scheduleConflictScan();
           this.markStatsDirtyForFile(file);
           this.scheduleStatsRefresh();
           this.locationIndex = null;
@@ -585,6 +598,7 @@ export class JournalCaptureView extends ItemView {
           this.scheduleFullRebuild();
         }
         if (file instanceof TFile && file.extension === 'md') {
+          this.scheduleConflictScan();
           this.markStatsDirtyForFile(file);
           this.scheduleStatsRefresh();
           this.locationIndex = null;
@@ -601,6 +615,7 @@ export class JournalCaptureView extends ItemView {
     this.registerEvent(
       this.app.vault.on('rename', (file) => {
         if (file instanceof TFile && file.extension === 'md') {
+          this.scheduleConflictScan();
           this.locationIndex = null;
           this.invalidateZenBackdrop();
           this.dirtyYears = null;
@@ -657,6 +672,10 @@ export class JournalCaptureView extends ItemView {
     if (this.searchDebounceTimer !== null) {
       window.clearTimeout(this.searchDebounceTimer);
       this.searchDebounceTimer = null;
+    }
+    if (this.conflictScanTimer !== null) {
+      window.clearTimeout(this.conflictScanTimer);
+      this.conflictScanTimer = null;
     }
     if (this.intersectionObs) {
       this.intersectionObs.disconnect();
@@ -4469,10 +4488,175 @@ export class JournalCaptureView extends ItemView {
     }
 
     this.updateDayNavState();
+    this.refreshConflictBanner();
 
     // Land on the top of the day (its date header) rather than wherever the
     // previous day happened to leave the scroll position.
     if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = options?.preserveScroll ? prevScroll : 0;
+  }
+
+  // ── Conflict copy banner & safe merge ──────────────────────────────────
+
+  private buildConflictBanner(root: HTMLElement): void {
+    this.conflictBannerEl = root.createDiv({
+      cls: 'jp-conflict-banner jp-conflict-banner--hidden',
+    });
+
+    const infoEl = this.conflictBannerEl.createDiv({ cls: 'jp-conflict-banner-info' });
+    const iconEl = infoEl.createSpan({ cls: 'jp-conflict-banner-icon' });
+    setIcon(iconEl, 'alert-triangle');
+    this.conflictBannerTextEl = infoEl.createSpan({ cls: 'jp-conflict-banner-text' });
+
+    const actionsEl = this.conflictBannerEl.createDiv({ cls: 'jp-conflict-banner-actions' });
+    this.conflictOpenBtn = actionsEl.createEl('button', {
+      cls: 'jp-conflict-banner-btn',
+      text: t('conflict.openAction'),
+      attr: { type: 'button' },
+    });
+    this.conflictOpenBtn.addEventListener('click', () => {
+      void this.openFirstConflictFile();
+    });
+
+    this.conflictMergeBtn = actionsEl.createEl('button', {
+      cls: 'jp-conflict-banner-btn jp-conflict-banner-btn--primary',
+      text: t('conflict.mergeAction'),
+      attr: { type: 'button' },
+    });
+    this.conflictMergeBtn.addEventListener('click', () => {
+      void this.mergePendingConflicts();
+    });
+  }
+
+  private scheduleConflictScan(): void {
+    if (this.conflictScanTimer !== null) {
+      window.clearTimeout(this.conflictScanTimer);
+    }
+    this.conflictScanTimer = window.setTimeout(() => {
+      this.conflictScanTimer = null;
+      this.refreshConflictBanner();
+    }, 300);
+  }
+
+  private findDailyNoteConflicts(): Array<{ conflictFile: TFile; primaryFile: TFile }> {
+    if (!appHasDailyNotesPluginLoaded()) return [];
+    const allNotes = getAllDailyNotes();
+    const primaryByFolderAndName = new Map<string, TFile>();
+    for (const file of Object.values(allNotes)) {
+      if (!(file instanceof TFile)) continue;
+      const folder = file.parent?.path ?? '';
+      primaryByFolderAndName.set(`${folder}\0${file.basename}`, file);
+    }
+    if (primaryByFolderAndName.size === 0) return [];
+
+    const matches: Array<{ conflictFile: TFile; primaryFile: TFile }> = [];
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const primaryBasename = extractPrimaryBasenameFromConflict(file.basename);
+      if (!primaryBasename) continue;
+      const folder = file.parent?.path ?? '';
+      const primaryFile = primaryByFolderAndName.get(`${folder}\0${primaryBasename}`);
+      if (!primaryFile || primaryFile.path === file.path) continue;
+      matches.push({ conflictFile: file, primaryFile });
+    }
+
+    matches.sort((a, b) => b.conflictFile.basename.localeCompare(a.conflictFile.basename));
+    return matches;
+  }
+
+  private refreshConflictBanner(): void {
+    if (!this.conflictBannerEl) return;
+    this.pendingConflicts = this.findDailyNoteConflicts();
+    const count = this.pendingConflicts.length;
+    if (count === 0) {
+      this.conflictBannerEl.addClass('jp-conflict-banner--hidden');
+      return;
+    }
+
+    this.conflictBannerEl.removeClass('jp-conflict-banner--hidden');
+    if (count === 1) {
+      this.conflictBannerTextEl.setText(
+        t('conflict.bannerSingle', { name: this.pendingConflicts[0].conflictFile.name }),
+      );
+    } else {
+      this.conflictBannerTextEl.setText(
+        t('conflict.bannerMultiple', { count: String(count) }),
+      );
+    }
+    this.conflictMergeBtn.disabled = this.isMergingConflicts;
+    this.conflictMergeBtn.setText(
+      this.isMergingConflicts ? t('conflict.merging') : t('conflict.mergeAction'),
+    );
+  }
+
+  private async openFirstConflictFile(): Promise<void> {
+    const first = this.pendingConflicts[0];
+    if (!first) return;
+    const leaf = this.app.workspace.getLeaf(false);
+    await leaf.openFile(first.conflictFile);
+  }
+
+  private async mergePendingConflicts(): Promise<void> {
+    if (this.isMergingConflicts) return;
+    const targets = this.findDailyNoteConflicts();
+    if (targets.length === 0) {
+      this.refreshConflictBanner();
+      return;
+    }
+
+    this.isMergingConflicts = true;
+    this.refreshConflictBanner();
+
+    let mergedFiles = 0;
+    let totalAdded = 0;
+    let skippedManual = 0;
+
+    try {
+      for (const { conflictFile, primaryFile } of targets) {
+        const primaryContent = await this.app.vault.read(primaryFile);
+        const conflictContent = await this.app.vault.read(conflictFile);
+        const plan = planConflictMerge(
+          primaryContent,
+          conflictContent,
+          this.plugin.settings,
+        );
+
+        if (!plan.canAutoMerge) {
+          skippedManual++;
+          continue;
+        }
+
+        if (plan.changed) {
+          await this.app.vault.modify(primaryFile, plan.mergedContent);
+        }
+        await this.app.fileManager.trashFile(conflictFile);
+        mergedFiles++;
+        totalAdded += plan.addedCount;
+      }
+
+      if (mergedFiles > 0) {
+        if (totalAdded > 0) {
+          notice(
+            t('conflict.mergedNotice', {
+              files: String(mergedFiles),
+              added: String(totalAdded),
+            }),
+          );
+        } else {
+          notice(t('conflict.cleanedEmptyNotice', { files: String(mergedFiles) }));
+        }
+      }
+      if (skippedManual > 0) {
+        notice(t('conflict.manualReviewNotice', { count: String(skippedManual) }));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      notice(t('conflict.mergeFailedNotice', { error: msg }));
+    } finally {
+      this.isMergingConflicts = false;
+      this.refreshConflictBanner();
+      if (mergedFiles > 0) {
+        this.scheduleFullRebuild();
+      }
+    }
   }
 
   /**
@@ -6067,6 +6251,10 @@ export class JournalCaptureView extends ItemView {
       window.clearTimeout(this.searchDebounceTimer);
       this.searchDebounceTimer = null;
     }
+    if (this.conflictScanTimer !== null) {
+      window.clearTimeout(this.conflictScanTimer);
+      this.conflictScanTimer = null;
+    }
     this.searchComposing = false;
     this.searchInputEl.value = '';
     this.searchQuery = '';
@@ -6099,6 +6287,10 @@ export class JournalCaptureView extends ItemView {
     if (this.searchDebounceTimer !== null) {
       window.clearTimeout(this.searchDebounceTimer);
       this.searchDebounceTimer = null;
+    }
+    if (this.conflictScanTimer !== null) {
+      window.clearTimeout(this.conflictScanTimer);
+      this.conflictScanTimer = null;
     }
 
     const version = ++this.searchVersion;
@@ -6160,6 +6352,10 @@ export class JournalCaptureView extends ItemView {
     if (this.searchDebounceTimer !== null) {
       window.clearTimeout(this.searchDebounceTimer);
       this.searchDebounceTimer = null;
+    }
+    if (this.conflictScanTimer !== null) {
+      window.clearTimeout(this.conflictScanTimer);
+      this.conflictScanTimer = null;
     }
     const version = ++this.searchVersion;
     this.searchComposing = false;

@@ -321,7 +321,16 @@ const en = {
   "preview.errorDecodeFailed": "Could not decode this image.",
   "preview.errorCanvasUnavailable": "Image conversion is unavailable.",
   "preview.errorEncodeFailed": "Could not convert this image to PNG.",
-  "myclaudian.sendError": "❌ Failed to send to Koda: {{error}}"
+  "myclaudian.sendError": "❌ Failed to send to Koda: {{error}}",
+  "conflict.bannerSingle": "Found 1 daily note conflict copy ({{name}})",
+  "conflict.bannerMultiple": "Found {{count}} daily note conflict copies",
+  "conflict.mergeAction": "Merge",
+  "conflict.merging": "Merging…",
+  "conflict.openAction": "Open",
+  "conflict.mergedNotice": "Merged {{added}} memo(s) from {{files}} conflict copy(ies) and moved them to trash",
+  "conflict.cleanedEmptyNotice": "Moved {{files}} redundant conflict copy(ies) to trash",
+  "conflict.manualReviewNotice": "Skipped {{count}} conflict copy(ies) containing non-Memo content. Please review manually.",
+  "conflict.mergeFailedNotice": "Conflict merge failed: {{error}}"
 };
 
 export type TranslationKey = keyof typeof en;

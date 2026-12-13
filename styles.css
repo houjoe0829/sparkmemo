@@ -3484,6 +3484,77 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   }
 }
 
+/* ── Daily note conflict banner ─────────────────────────────────────── */
+.jp-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+}
+
+.jp-conflict-banner--hidden,
+.jp-capture-zen .jp-conflict-banner {
+  display: none;
+}
+
+.jp-conflict-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 160px;
+  color: var(--text-normal);
+}
+
+.jp-conflict-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-warning);
+  flex-shrink: 0;
+}
+
+.jp-conflict-banner-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.jp-conflict-banner-text {
+  overflow-wrap: anywhere;
+}
+
+.jp-conflict-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.jp-conflict-banner-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: var(--font-ui-smaller);
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.jp-conflict-banner-btn--primary {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: transparent;
+}
+
+.jp-conflict-banner-btn--primary:hover {
+  background: var(--interactive-accent-hover);
+}
+
 /* ── Reduced motion preference ─────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .jp-capture-geo-btn.is-loading svg,

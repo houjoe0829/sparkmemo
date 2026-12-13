@@ -323,7 +323,16 @@ const dictionary: TranslationDictionary = {
   "preview.errorDecodeFailed": "この画像を読み込めませんでした。",
   "preview.errorCanvasUnavailable": "現在、画像を変換できません。",
   "preview.errorEncodeFailed": "この画像を PNG に変換できませんでした。",
-  "myclaudian.sendError": "❌ Koda に送信できませんでした：{{error}}"
+  "myclaudian.sendError": "❌ Koda に送信できませんでした：{{error}}",
+  "conflict.bannerSingle": "デイリーノートの競合コピーが 1 件あります（{{name}}）",
+  "conflict.bannerMultiple": "デイリーノートの競合コピーが {{count}} 件あります",
+  "conflict.mergeAction": "統合",
+  "conflict.merging": "統合中…",
+  "conflict.openAction": "開く",
+  "conflict.mergedNotice": "{{files}} 件の競合コピーから {{added}} 件のメモを統合し、ゴミ箱に移動しました",
+  "conflict.cleanedEmptyNotice": "追加内容のない競合コピー {{files}} 件をゴミ箱に移動しました",
+  "conflict.manualReviewNotice": "Memo セクション以外を含む競合コピー {{count}} 件はスキップしました。手動で確認してください",
+  "conflict.mergeFailedNotice": "競合の統合に失敗しました：{{error}}"
 };
 
 export default dictionary;
