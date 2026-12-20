@@ -6,7 +6,7 @@
 
 **包含：**
 - memo 长按 / 右键菜单入口的显示条件
-- 跨端桥接探测与异常提示（桌面端 `myclaudian` 与移动端 `myclaudian-remote` / `myclaudian`）
+- 跨端桥接探测与异常提示（优先识别 `koda`，向后兼容旧插件 ID 桌面端 `myclaudian` 与移动端 `myclaudian-remote` / `myclaudian`）
 - 移交 `memo` 上下文负载（`kind: 'memo'`、`date`、`timestamp`、`text`、`notePath`）
 
 **不包含：**
@@ -17,7 +17,7 @@
 ## 用户可感知行为
 
 - 功能默认关闭，且设置面板里没有开关。想启用只能改 `src/section.ts` 里 `DEFAULT_SETTINGS.sendToMyClaudianEnabled`，重新构建。这是有意为之：它只在本机同时装了 Koda 时才有意义，不该出现在一个陌生用户的设置页里。
-- 满足两个条件时，memo 菜单里出现「发送至 Koda」：开关已打开，且当前端（桌面端 `myclaudian`，或移动端 `myclaudian-remote` / `myclaudian`）的 Koda 插件已启用并公开了 `openComposerWithContext` 方法。不再限制仅限桌面端。
+- 满足两个条件时，memo 菜单里出现「发送至 Koda」：开关已打开，且当前端的 Koda 插件（优先 `koda`，向后兼容旧 ID 桌面端 `myclaudian` 或移动端 `myclaudian-remote` / `myclaudian`）已启用并公开了 `openComposerWithContext` 方法。不再限制仅限桌面端。
 - 点击「发送至 Koda」后不再弹窗，直接调用 Koda 的 `openComposerWithContext({ kind: 'memo', date, timestamp, text, notePath })`：
   - 桌面端在主区域打开一个新的空白标签页并聚焦输入框，memo 作为上方参考卡片挂载。
   - 手机与 iPad 在空白新对话界面挂载参考卡片并聚焦输入框；若当前已有未发送草稿，由 Koda 保护原草稿。
@@ -30,7 +30,7 @@
 ### 与 Koda 的接口
 
 `src/myclaudian-bridge.ts` 负责跨端识别与移交：
-- 桌面端检查插件 `myclaudian`，移动端（`Platform.isMobile`）依次检查 `myclaudian-remote` 与 `myclaudian`，校验启用状态及 `openComposerWithContext` 方法是否存在。
+- 桌面端依次检查插件 `koda` 与 `myclaudian`，移动端（`Platform.isMobile`）依次检查 `koda`、`myclaudian-remote` 与 `myclaudian`，校验启用状态及 `openComposerWithContext` 方法是否存在。
 - `openMemoInMyClaudian(app, seed)` 组装 `{ kind: 'memo', date, timestamp, text, ...(notePath ? { notePath } : {}) }` 并调用 `openComposerWithContext`，捕获异常后调用 `notice(t('myclaudian.sendError', { error }))`。
 
 ### 设置项与国际化

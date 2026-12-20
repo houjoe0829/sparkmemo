@@ -32,12 +32,13 @@ interface PluginRegistry {
   plugins?: Record<string, unknown>;
 }
 
-const DESKTOP_PLUGIN_IDS = ['myclaudian'] as const;
-const MOBILE_PLUGIN_IDS = ['myclaudian-remote', 'myclaudian'] as const;
+const DESKTOP_PLUGIN_IDS = ['koda', 'myclaudian'] as const;
+const MOBILE_PLUGIN_IDS = ['koda', 'myclaudian-remote', 'myclaudian'] as const;
 
 /**
- * Resolve Koda's plugin instance (desktop `myclaudian`, or mobile `myclaudian-remote`
- * / `myclaudian`), or null when missing, disabled, or predating `openComposerWithContext`.
+ * Resolve Koda's plugin instance (`koda`, with legacy fallback to desktop `myclaudian`
+ * or mobile `myclaudian-remote` / `myclaudian`), or null when missing, disabled, or
+ * predating `openComposerWithContext`.
  */
 export function getMyClaudian(app: App): MyClaudianPlugin | null {
   const registry = (app as unknown as { plugins?: PluginRegistry }).plugins;

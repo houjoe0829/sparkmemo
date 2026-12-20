@@ -1784,6 +1784,23 @@ test('Koda bridge supports desktop/mobile openComposerWithContext and retains tr
 
   obsidian.Platform.isMobile = false;
   try {
+    const kodaDesktopCalls = [];
+    const kodaDesktopApp = {
+      plugins: {
+        enabledPlugins: new Set(['koda']),
+        plugins: { koda: { async openComposerWithContext(payload) { kodaDesktopCalls.push(payload); return true; } } },
+      },
+    };
+    assert.equal(isMyClaudianAvailable(kodaDesktopApp), true);
+    assert.equal(await openMemoInMyClaudian(kodaDesktopApp, seed), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(kodaDesktopCalls)), [{
+      kind: 'memo',
+      date: '2026-01-01',
+      timestamp: '12:00',
+      text: '原始 Memo',
+      notePath: 'Daily Note/2026-01-01.md',
+    }]);
+
     const desktopCalls = [];
     const desktopApp = {
       plugins: {
@@ -1802,6 +1819,17 @@ test('Koda bridge supports desktop/mobile openComposerWithContext and retains tr
     }]);
 
     obsidian.Platform.isMobile = true;
+    const kodaMobileCalls = [];
+    const kodaMobileApp = {
+      plugins: {
+        enabledPlugins: new Set(['koda']),
+        plugins: { koda: { async openComposerWithContext(payload) { kodaMobileCalls.push(payload); return true; } } },
+      },
+    };
+    assert.equal(isMyClaudianAvailable(kodaMobileApp), true);
+    assert.equal(await openMemoInMyClaudian(kodaMobileApp, { ...seed, notePath: null }), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(kodaMobileCalls)), [{ kind: 'memo', date: '2026-01-01', timestamp: '12:00', text: '原始 Memo' }]);
+
     const mobileCalls = [];
     const mobileApp = {
       plugins: {

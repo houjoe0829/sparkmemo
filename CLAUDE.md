@@ -50,7 +50,7 @@ The source is split by concern under `src/`:
 - **`map-view.ts`** — Pure geometry layer for the map view (Obsidian-free, like `stats.ts`): Web Mercator projection clipped to 78N..60S, single-pass greedy clustering in screen pixels, dot sizing, and time-zone-derived initial longitude. There is no zoom, so exactly one clustering result is alive at a time.
 - **`land-data.ts`** — The bundled basemap: Natural Earth 1:50m land outline (public domain), Visvalingam-simplified and pre-projected to an integer grid, emitted as one SVG path string. Generated offline and committed as data — no build-time dependency, no runtime network request, and no national borders (land/sea only).
 - **`webp-encoder.ts`** — WASM WebP encoder wrapper (`@jsquash/webp`), used because Safari/iOS can't encode WebP via `canvas.toBlob`.
-- **`myclaudian-bridge.ts`** — Resolves the Koda plugin instance on both desktop (`myclaudian`) and mobile (`myclaudian-remote` / `myclaudian`), duck-typing `openComposerWithContext`, and hands memos directly into Koda's blank composer without an intermediate modal.
+- **`myclaudian-bridge.ts`** — Resolves the Koda plugin instance (`koda`, with legacy fallback to desktop `myclaudian` and mobile `myclaudian-remote` / `myclaudian`), duck-typing `openComposerWithContext`, and hands memos directly into Koda's blank composer without an intermediate modal.
 
 ### Key Design Patterns
 
