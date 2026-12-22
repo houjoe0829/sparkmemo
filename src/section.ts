@@ -280,7 +280,7 @@ export function parseJournalEntries(
     // (including a trailing soft-break "  ") so MarkdownRenderer sees the
     // original line structure.
     if (entries.length > 0 && isContinuationLine(lines, i)) {
-      const cont = raw.trim().length === 0 ? '' : raw.replace(/^\s{0,2}/, '');
+      const cont = raw.trim().length === 0 ? '' : raw.replace(/^(?:\t| {1,2})/, '');
       entries[entries.length - 1].text += '\n' + cont;
       continue;
     }
@@ -381,16 +381,22 @@ export function splitMarkdownBlocks(text: string): string[] {
  * blank lines collapse to one, and leading/trailing ones are dropped.
  */
 export function buildEntryLine(text: string, ts: string): string {
-  const trimmed = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
-  if (trimmed.length === 0) return `- ${ts} `;
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (normalized.trim().length === 0) return `- ${ts} `;
 
   const parts: string[] = [];
-  for (const raw of trimmed.split('\n')) {
-    const line = raw.trim();
-    // Collapse consecutive blanks; a leading blank can't occur after trim().
-    if (line.length === 0 && parts[parts.length - 1] === '') continue;
-    parts.push(line);
+  for (const raw of normalized.split('\n')) {
+    if (raw.trim().length === 0) {
+      if (parts.length === 0 || parts[parts.length - 1] === '') continue;
+      parts.push('');
+      continue;
+    }
+    const line = raw
+      .replace(/^[ \t]+/, ws => ws.replace(/\t/g, '  '))
+      .replace(/\s+$/, '');
+    parts.push(parts.length === 0 ? line.replace(/^ +/, '') : line);
   }
+  while (parts.length > 0 && parts[parts.length - 1] === '') parts.pop();
   if (parts.length === 1) {
     return `- ${ts} ${parts[0]}`;
   }
@@ -564,11 +570,13 @@ export function stripAttachmentEmbeds(text: string): string {
         if (AUDIO_EXT_RE.test(p) || IMAGE_EXT_RE.test(p) || isFileAttachmentPath(p)) return '';
         return full;
       })
-      .trim();
-    if (line.length === 0) {
+      .replace(/\s+$/, '');
+    if (line.trim().length === 0) {
       if (!wasBlank) continue; // emptied by an embed removal
       if (out.length === 0) continue; // no leading blank
       if (out[out.length - 1] === '') continue; // collapse runs
+      out.push('');
+      continue;
     }
     out.push(line);
   }

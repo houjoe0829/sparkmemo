@@ -85,6 +85,11 @@ import {
 import { LAND_PATH } from './land-data';
 import { ZenBackdrop, ZenLocation, runZenTransition } from './zen-presentation';
 import { CapturePlaceholder } from './capture-placeholder';
+import {
+  type CaptureComposerHandle,
+  type CaptureInputElement,
+  createCaptureComposer,
+} from './capture-composer';
 import { readExifCaptureDate, readExifGpsLocation } from './exif';
 import { reverseGeocodeCity } from './geocode';
 import { encodeWebp } from './webp-encoder';
@@ -301,7 +306,9 @@ export class JournalCaptureView extends ItemView {
   private timelineScrollEl!: HTMLElement;
   private timelineEl!: HTMLElement;
   private sentinelEl!: HTMLElement;
-  private textareaEl!: HTMLTextAreaElement;
+  private inputWrapperEl!: HTMLElement;
+  private composerHandle: CaptureComposerHandle | null = null;
+  private textareaEl!: CaptureInputElement;
   private readonly usesNativeFieldSizing =
     typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
   private lastTextareaLength = 0;
@@ -688,6 +695,8 @@ export class JournalCaptureView extends ItemView {
     if (!this.editingEntry && this.textareaEl) {
       this.writeSavedDraft(this.textareaEl.value);
     }
+    this.composerHandle?.destroy();
+    this.composerHandle = null;
     this.teardownMobileToolbarAutoHide();
     this.disposeDays();
     this.containerEl.children[1].empty();
@@ -1534,7 +1543,9 @@ export class JournalCaptureView extends ItemView {
   }
 
   private setupCapturePlaceholder() {
-    this.capturePlaceholder = new CapturePlaceholder(this.textareaEl, this.textareaEl.parentElement,
+    const wrapper = this.inputWrapperEl || this.textareaEl.parentElement;
+    if (!wrapper) return;
+    this.capturePlaceholder = new CapturePlaceholder(this.textareaEl, wrapper,
       () => JournalCaptureView.INPUT_PLACEHOLDERS.map(key => t(key)),
       () => this.currentTab === 'capture' && !this.editingEntry && !this.inputComposing && !this.isSubmitting,
       this.containerEl);
@@ -1556,16 +1567,14 @@ export class JournalCaptureView extends ItemView {
     // down, so added images preview like an attachment card would.
     this.attachmentListEl = this.inputCardEl.createDiv({ cls: 'jp-capture-attachments jp-capture-attachments--empty' });
 
-    // Wrapper for textarea
+    // Wrapper for composer input
     const inputWrapper = this.inputCardEl.createDiv({ cls: 'jp-capture-input-wrapper' });
+    this.inputWrapperEl = inputWrapper;
 
-    this.textareaEl = inputWrapper.createEl('textarea', {
-      cls: 'jp-capture-input',
-      attr: {
-        placeholder: this.pickRandomPlaceholder(),
-        rows: '3',
-      },
+    this.composerHandle = createCaptureComposer(inputWrapper, this.pickRandomPlaceholder(), {
+      isMobile: Platform.isMobile,
     });
+    this.textareaEl = this.composerHandle.element;
     this.textareaEl.addEventListener('input', () => {
       this.refreshSubmitState();
       this.autoResizeTextarea(false);
@@ -1629,7 +1638,7 @@ export class JournalCaptureView extends ItemView {
       } else {
         this.handleTagSuggestKeydown(e);
       }
-    });
+    }, { capture: true });
 
     this.tagSuggestEl = inputWrapper.createDiv({ cls: 'jp-tag-suggest jp-tag-suggest--hidden' });
     this.mentionSuggestEl = inputWrapper.createDiv({ cls: 'jp-tag-suggest jp-mention-suggest jp-tag-suggest--hidden' });
@@ -3722,7 +3731,9 @@ export class JournalCaptureView extends ItemView {
 
   /** Consume only this composer's exact platform save chord, never a global key. */
   private handleSubmitShortcut(e: KeyboardEvent): boolean {
-    if (e.target !== this.textareaEl || this.currentTab !== 'capture'
+    const targetInComposer = e.target === this.textareaEl
+      || (typeof Node !== 'undefined' && e.target instanceof Node && this.textareaEl.contains(e.target));
+    if (!targetInComposer || this.currentTab !== 'capture'
       || e.key !== 'Enter' || e.shiftKey || e.altKey
       || this.isInputMethodEvent(e)) return false;
     const apple = Platform.isMacOS || Platform.isIosApp;
@@ -3873,7 +3884,7 @@ export class JournalCaptureView extends ItemView {
   }
 
   private autoResizeTextarea(allowShrink = true) {
-    if (this.usesNativeFieldSizing) return;
+    if (this.textareaEl.isCodeMirror || this.usesNativeFieldSizing) return;
     const len = this.textareaEl.value.length;
     const prevLen = this.lastTextareaLength;
     this.lastTextareaLength = len;
@@ -4078,6 +4089,24 @@ export class JournalCaptureView extends ItemView {
   /** Positions the popup near the line containing `charIndex`, flipping upward when viewport space below is tight. */
   private positionSuggestPopup(popupEl: HTMLElement, charIndex: number) {
     const ta = this.textareaEl;
+    if (ta.getCoordsAtPos) {
+      const coords = ta.getCoordsAtPos(charIndex);
+      const wrapperEl = this.inputWrapperEl || ta.parentElement;
+      if (coords && wrapperEl) {
+        const wrapperRect = wrapperEl.getBoundingClientRect();
+        const popupHeight = popupEl.offsetHeight || 160;
+        const spaceBelow = window.innerHeight - coords.bottom;
+        const spaceAbove = coords.top;
+        const top = spaceBelow < popupHeight + 12 && spaceAbove > spaceBelow
+          ? coords.top - wrapperRect.top - popupHeight - 4
+          : coords.bottom - wrapperRect.top + 2;
+        const maxLeft = Math.max(0, wrapperRect.width - 140);
+        const left = Math.max(0, Math.min(coords.left - wrapperRect.left, maxLeft));
+        popupEl.style.left = `${left}px`;
+        popupEl.style.top = `${top}px`;
+        return;
+      }
+    }
     const mirror = createDiv();
     const style = window.getComputedStyle(ta);
     const props: string[] = [

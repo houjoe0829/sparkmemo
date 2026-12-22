@@ -289,6 +289,85 @@
 .jp-capture-input-wrapper {
   position: relative;
 }
+.jp-capture-editor {
+  width: 100%;
+  background: transparent;
+  color: var(--text-normal);
+  font-family: inherit;
+  font-size: 14px;
+}
+.jp-capture-editor.cm-focused {
+  outline: none;
+}
+.jp-capture-editor .cm-scroller {
+  min-height: 65px;
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  scrollbar-width: thin;
+  scrollbar-color: var(--background-modifier-border) transparent;
+}
+.is-mobile .jp-capture-editor .cm-scroller {
+  min-height: 71px;
+}
+.jp-capture-editor .cm-scroller::-webkit-scrollbar {
+  width: 4px;
+}
+.jp-capture-editor .cm-scroller::-webkit-scrollbar-track {
+  background: transparent;
+}
+.jp-capture-editor .cm-scroller::-webkit-scrollbar-thumb {
+  background-color: var(--background-modifier-border);
+  border-radius: 4px;
+}
+.jp-capture-editor .cm-scroller::-webkit-scrollbar-thumb:hover {
+  background-color: var(--background-modifier-border-hover);
+}
+.jp-capture-editor .cm-content {
+  min-height: 65px;
+  padding: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: var(--text-normal);
+}
+.is-mobile .jp-capture-editor .cm-content {
+  min-height: 71px;
+  padding: 4px 4px 2px 6px;
+}
+.jp-capture-editor .cm-line {
+  padding: 0;
+}
+.jp-capture-editor .cm-selectionBackground {
+  background: var(--text-selection);
+}
+.jp-capture-editor .cm-line.jp-md-list-line {
+  padding-inline-start: calc(var(--jp-list-depth, 0) * 1.25em + var(--jp-list-marker-width, 1.35em));
+  text-indent: calc(-1 * var(--jp-list-marker-width, 1.35em));
+}
+.is-mobile .jp-capture-editor .cm-line.jp-md-list-line {
+  padding-inline-start: calc(var(--jp-list-depth, 0) * 1.15em + var(--jp-list-marker-width, 1.35em));
+}
+.jp-capture-editor .jp-md-list-marker {
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--jp-list-marker-width, 1.35em);
+  padding-inline-end: 0.35em;
+  text-indent: 0;
+  color: var(--text-muted);
+  user-select: none;
+  vertical-align: baseline;
+}
+.jp-capture-editor .jp-md-list-bullet {
+  text-align: center;
+  font-weight: 600;
+}
+.jp-capture-editor .jp-md-list-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 /* Decorative hints use the existing input metrics; no input value or layout changes. */
 .jp-capture-placeholder-managed::placeholder { color: transparent; }
 .jp-capture-placeholder {
@@ -1546,6 +1625,29 @@
 .jp-timeline-bubble ul,
 .jp-timeline-bubble ol {
   padding-left: 18px;
+}
+.jp-timeline-bubble ul {
+  list-style-type: disc;
+}
+.jp-timeline-bubble ul ul {
+  list-style-type: circle;
+  padding-left: 16px;
+  margin-top: 2px;
+}
+.jp-timeline-bubble ul ul ul {
+  list-style-type: square;
+}
+.jp-timeline-bubble ol ol,
+.jp-timeline-bubble ul ol,
+.jp-timeline-bubble ol ul {
+  padding-left: 16px;
+  margin-top: 2px;
+}
+.jp-timeline-bubble li + li {
+  margin-top: 2px;
+}
+.jp-timeline-bubble li::marker {
+  color: var(--text-muted);
 }
 
 /* Override Obsidian default textarea focus/hover styles for an immersive

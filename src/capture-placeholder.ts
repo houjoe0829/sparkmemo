@@ -1,3 +1,21 @@
+export interface CapturePlaceholderTarget {
+  value: string;
+  placeholder: string;
+  classList: {
+    add(...tokens: string[]): void;
+    remove(...tokens: string[]): void;
+  };
+  ownerDocument: {
+    readonly activeElement: unknown;
+    readonly visibilityState: string;
+    addEventListener(type: string, listener: EventListener): void;
+    removeEventListener(type: string, listener: EventListener): void;
+  };
+  addEventListener(type: string, listener: EventListener): void;
+  removeEventListener(type: string, listener: EventListener): void;
+  getBoundingClientRect(): { width: number; height: number };
+}
+
 /** A static decorative hint for each visit, without touching input values. */
 export class CapturePlaceholder {
   private readonly layer: HTMLDivElement;
@@ -10,7 +28,7 @@ export class CapturePlaceholder {
   private disposed = false;
   private readonly listeners: Array<[string, EventListener]> = [];
 
-  constructor(private readonly textarea: HTMLTextAreaElement, wrapper: HTMLElement,
+  constructor(private readonly textarea: CapturePlaceholderTarget, wrapper: HTMLElement,
     private readonly phrases: () => string[], private readonly allowed: () => boolean = () => true,
     visibilityRoot: HTMLElement = wrapper) {
     this.pool = phrases().filter(Boolean);
