@@ -179,7 +179,7 @@ export function createCaptureComposer(
   };
 
   const onNativeInput = (event: Event): void => {
-    if (!publishingInput) event.stopImmediatePropagation();
+    if (!publishingInput && event.isTrusted) event.stopImmediatePropagation();
   };
   const onCompositionKeydown = (event: KeyboardEvent): void => {
     if (event.isComposing || event.key === 'Process' || editor.composing) {

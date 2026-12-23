@@ -1621,6 +1621,10 @@ export class JournalCaptureView extends ItemView {
       // Defer so a mousedown on the popup (which fires before blur) can
       // still register its click before we tear the list down.
       window.setTimeout(() => {
+        const activeEl = this.textareaEl.ownerDocument?.activeElement;
+        if (activeEl && (activeEl === this.textareaEl || this.textareaEl.contains(activeEl))) {
+          return;
+        }
         this.closeTagSuggest();
         this.closeMentionSuggest();
       }, 0);
@@ -2326,9 +2330,11 @@ export class JournalCaptureView extends ItemView {
       const end = textarea.selectionEnd;
       const before = textarea.value.substring(0, start);
       const after = textarea.value.substring(end);
+      const needsSpace = before.length > 0 && !/\s$/.test(before);
+      const insert = needsSpace ? ' @' : '@';
       this.focusComposer();
-      textarea.value = before + '@' + after;
-      const newPos = start + 1;
+      textarea.value = before + insert + after;
+      const newPos = start + insert.length;
       textarea.setSelectionRange(newPos, newPos);
       textarea.dispatchEvent(new Event('input'));
     });

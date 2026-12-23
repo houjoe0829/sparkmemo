@@ -59,6 +59,18 @@ class Element {
   setAttr(key, value) { this.attrs[key] = value; }
   getAttribute(key) { return this.attrs[key]; }
   addEventListener(key, fn) { (this.listeners[key] ??= []).push(fn); }
+  dispatchEvent(event) {
+    let stopped = false;
+    const ev = event && typeof event === 'object' ? event : { type: String(event) };
+    if (typeof ev.stopImmediatePropagation !== 'function') {
+      ev.stopImmediatePropagation = () => { stopped = true; };
+    }
+    for (const fn of (this.listeners[ev.type] || [])) {
+      fn(ev);
+      if (stopped) break;
+    }
+    return true;
+  }
   click() { return Promise.all((this.listeners.click || []).map(fn => fn({}))); }
   key(key) {
     const event = { key, prevented: false, preventDefault() { this.prevented = true; } };
@@ -238,7 +250,7 @@ const runtimePerformance = { now: () => performance.now() };
 vm.runInNewContext(output, {
   module: loaded, exports: loaded.exports,
   require: name => name === 'obsidian' ? obsidian : require(name),
-  Buffer, URL, Blob, Math: runtimeMath, Image: TestImage, document: ownerDocument, window: runtimeWindow, navigator: runtimeNavigator, MediaRecorder: TestMediaRecorder, performance: runtimePerformance,
+  Buffer, URL, Blob, Event, Math: runtimeMath, Image: TestImage, document: ownerDocument, window: runtimeWindow, navigator: runtimeNavigator, MediaRecorder: TestMediaRecorder, performance: runtimePerformance,
   cancelAnimationFrame: id => runtimeWindow.cancelAnimationFrame(id),
   AudioWorkletNode: class { constructor(...args) { return new runtimeWindow.AudioWorkletNode(...args); } },
   Float32Array,
@@ -2508,6 +2520,76 @@ test('capture composer CodeMirror branch moves cursor to end on write, delegates
   assert.match(src, /selection:\s*EditorSelection\.cursor\(text\.length\)/);
   assert.match(src, /focus\(\)\s*\{\s*if\s*\(destroyed\)\s*return;\s*editor\.focus\(\);\s*\}/);
   assert.match(src, /scrollToEnd\(\)\s*\{\s*if\s*\(destroyed\)\s*return;\s*editor\.scrollDOM\.scrollTop\s*=\s*editor\.scrollDOM\.scrollHeight;\s*\}/);
+  assert.match(src, /if\s*\(\s*!publishingInput\s*&&\s*event\.isTrusted\s*\)\s*event\.stopImmediatePropagation\(\)/);
+});
+
+test('toolbar # and @ buttons insert triggers, add leading space for @, open suggestions, and survive refocus blur race', async () => {
+  const { view, root } = composer();
+  view.getVaultTags = () => [{ tag: '#work', count: 3 }];
+  view.loadTagIndex = async () => {};
+  view.app.vault.getMarkdownFiles = () => [{ basename: 'Daily Plan', path: 'Daily Plan.md', stat: { mtime: 100 } }];
+  view.app.workspace = { getLeavesOfType: () => [] };
+  view.positionSuggestPopup = () => {};
+  view.scrollSuggestItemIntoView = () => {};
+  view.scheduleDraftSave = () => {};
+
+  const tagBtn = root.querySelector('.jp-capture-tag-btn');
+  const mentionBtn = root.querySelector('.jp-capture-mention-btn');
+  assert.ok(tagBtn && mentionBtn);
+
+  // Clicking # on empty composer inserts #, moves caret, enables submit, and opens tag popup.
+  await tagBtn.click();
+  assert.equal(view.textareaEl.value, '#');
+  assert.equal(view.textareaEl.selectionStart, 1);
+  assert.equal(view.textareaEl.selectionEnd, 1);
+  assert.equal(view.submitBtn.disabled, false);
+  assert.deepEqual(plain(view.tagSuggestRange), { start: 0, end: 1 });
+  assert.deepEqual(plain(view.tagSuggestMatches), ['#work']);
+
+  // Reset composer and click @ on empty composer.
+  view.textareaEl.value = '';
+  view.textareaEl.setSelectionRange(0, 0);
+  view.closeTagSuggest();
+  view.refreshSubmitState();
+  await mentionBtn.click();
+  assert.equal(view.textareaEl.value, '@');
+  assert.equal(view.textareaEl.selectionStart, 1);
+  assert.equal(view.textareaEl.selectionEnd, 1);
+  assert.equal(view.submitBtn.disabled, false);
+  assert.deepEqual(plain(view.mentionSuggestRange), { start: 0, end: 1 });
+  assert.equal(view.mentionSuggestMatches.length, 1);
+  assert.equal(view.mentionSuggestMatches[0].basename, 'Daily Plan');
+
+  // Clicking @ right after non-whitespace text inserts a leading space so the popup triggers.
+  view.closeMentionSuggest();
+  view.textareaEl.value = '今天看了';
+  view.textareaEl.setSelectionRange(4, 4);
+  await mentionBtn.click();
+  assert.equal(view.textareaEl.value, '今天看了 @');
+  assert.equal(view.textareaEl.selectionStart, 6);
+  assert.equal(view.textareaEl.selectionEnd, 6);
+  assert.deepEqual(plain(view.mentionSuggestRange), { start: 5, end: 6 });
+
+  // If focus returns to textarea before the deferred blur callback runs, popup stays open.
+  const prevSetTimeout = runtimeWindow.setTimeout;
+  const scheduled = [];
+  runtimeWindow.setTimeout = (fn) => { scheduled.push(fn); return scheduled.length; };
+  try {
+    view.textareaEl.ownerDocument.activeElement = view.textareaEl;
+    (view.textareaEl.listeners.blur || []).forEach(fn => fn());
+    assert.equal(scheduled.length, 1);
+    scheduled.shift()();
+    assert.deepEqual(plain(view.mentionSuggestRange), { start: 5, end: 6 });
+
+    // When focus actually left the textarea, blur closes the suggestion popup.
+    view.textareaEl.ownerDocument.activeElement = new Element('button');
+    (view.textareaEl.listeners.blur || []).forEach(fn => fn());
+    assert.equal(scheduled.length, 1);
+    scheduled.shift()();
+    assert.equal(view.mentionSuggestRange, null);
+  } finally {
+    runtimeWindow.setTimeout = prevSetTimeout;
+  }
 });
 
 })().catch(error => { console.error(error); process.exitCode = 1; });
