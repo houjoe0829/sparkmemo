@@ -2341,4 +2341,124 @@ test('markEndOfTimeline and resetTimelineSentinel keep the same sentinel element
   assert.ok(sentinel.classes.has('jp-timeline-sentinel'));
 });
 
+test('positionSuggestPopup clamps left with actual popup width and flips using capture root bounds', () => {
+  const view = Object.create(JournalCaptureView.prototype);
+  const rootEl = { getBoundingClientRect: () => ({ top: 100, bottom: 500, left: 0, right: 400, width: 400, height: 400 }) };
+  let wrapperRect = { top: 120, bottom: 200, left: 20, right: 394, width: 374, height: 80 };
+  view.inputWrapperEl = {
+    getBoundingClientRect: () => wrapperRect,
+    closest: sel => (sel === '.jp-capture-root' ? rootEl : null),
+  };
+  let coords = { top: 140, bottom: 160, left: 300, right: 308 };
+  view.textareaEl = { getCoordsAtPos: () => coords };
+
+  const previousInnerHeight = runtimeWindow.innerHeight;
+  runtimeWindow.innerHeight = 1000;
+  try {
+    const setCssStyles = function setCssStyles(styles) { Object.assign(this.style, styles); };
+    const popup = { style: { left: '234px', top: '0px' }, setCssStyles, offsetWidth: 260, offsetHeight: 160 };
+    const seenLeftAtMeasure = [];
+    Object.defineProperty(popup, 'offsetWidth', {
+      get() { seenLeftAtMeasure.push(popup.style.left); return 260; },
+    });
+    view.positionSuggestPopup(popup, 10);
+    assert.deepEqual(seenLeftAtMeasure, ['0px']);
+    assert.equal(popup.style.left, '114px');
+    assert.equal(popup.style.top, '42px');
+
+    const narrowPopup = { style: { left: '99px', top: '0px' }, setCssStyles, offsetWidth: 140, offsetHeight: 120 };
+    view.positionSuggestPopup(narrowPopup, 10);
+    assert.equal(narrowPopup.style.left, '234px');
+
+    wrapperRect = { top: 120, bottom: 200, left: 20, right: 220, width: 200, height: 80 };
+    const fitPopup = { style: { left: '80px', top: '0px' }, setCssStyles, offsetWidth: 200, offsetHeight: 120 };
+    view.positionSuggestPopup(fitPopup, 10);
+    assert.equal(fitPopup.style.left, '0px');
+
+    // Near capture root bottom (even with tall viewport), flip upward because spaceAbove > spaceBelow.
+    coords = { top: 380, bottom: 400, left: 40, right: 48 };
+    const flipPopup = { style: { left: '0px', top: '0px' }, setCssStyles, offsetWidth: 180, offsetHeight: 160 };
+    view.positionSuggestPopup(flipPopup, 10);
+    assert.equal(flipPopup.style.top, '96px');
+  } finally {
+    runtimeWindow.innerHeight = previousInnerHeight;
+  }
+});
+
+test('renderTagSuggestList and renderMentionSuggestList scroll popup internally without scrollIntoView', () => {
+  const prevGetComputedStyle = runtimeWindow.getComputedStyle;
+  runtimeWindow.getComputedStyle = () => ({ paddingTop: '4px', paddingBottom: '4px' });
+  try {
+    const view = Object.create(JournalCaptureView.prototype);
+    const makePopup = (clientHeight, scrollTop) => {
+      const popup = new Element();
+      popup.clientHeight = clientHeight;
+      popup.scrollTop = scrollTop;
+      return popup;
+    };
+    let scrollIntoViewCalls = 0;
+    const attachMetrics = (popup, itemHeight = 28) => {
+      popup.children.forEach((child, idx) => {
+        child.offsetTop = 4 + idx * itemHeight;
+        child.offsetHeight = itemHeight;
+        child.scrollIntoView = () => { scrollIntoViewCalls++; };
+      });
+    };
+
+    const tagPopup = makePopup(100, 0);
+    view.tagSuggestEl = tagPopup;
+    view.tagSuggestMatches = ['#a', '#b', '#c', '#d', '#e', '#f'];
+    view.tagSuggestIndex = 4;
+    const origTagCreateDiv = tagPopup.createDiv.bind(tagPopup);
+    tagPopup.createDiv = opts => {
+      const el = origTagCreateDiv(opts);
+      const idx = tagPopup.children.length - 1;
+      el.offsetTop = 4 + idx * 28;
+      el.offsetHeight = 28;
+      el.scrollIntoView = () => { scrollIntoViewCalls++; };
+      return el;
+    };
+    view.renderTagSuggestList();
+    attachMetrics(tagPopup);
+    // Item 4: top=116, bottom=144, padBottom=4 => scrollTop = 148 - 100 = 48.
+    assert.equal(tagPopup.scrollTop, 48);
+
+    view.tagSuggestIndex = 0;
+    view.renderTagSuggestList();
+    // Item 0: top=4, padTop=4 => scrollTop = 0.
+    assert.equal(tagPopup.scrollTop, 0);
+
+    const mentionPopup = makePopup(100, 0);
+    view.mentionSuggestEl = mentionPopup;
+    view.mentionSuggestMatches = [
+      { basename: 'One' }, { basename: 'Two' }, { basename: 'Three' },
+      { basename: 'Four' }, { basename: 'Five' },
+    ];
+    view.mentionSuggestIndex = 3;
+    const origMentionCreateDiv = mentionPopup.createDiv.bind(mentionPopup);
+    mentionPopup.createDiv = opts => {
+      const el = origMentionCreateDiv(opts);
+      const idx = mentionPopup.children.length - 1;
+      el.offsetTop = 4 + idx * 28;
+      el.offsetHeight = 28;
+      el.scrollIntoView = () => { scrollIntoViewCalls++; };
+      return el;
+    };
+    view.renderMentionSuggestList();
+    // Item 3: top=88, bottom=116, padBottom=4 => scrollTop = 120 - 100 = 20.
+    assert.equal(mentionPopup.scrollTop, 20);
+    assert.equal(scrollIntoViewCalls, 0);
+  } finally {
+    runtimeWindow.getComputedStyle = prevGetComputedStyle;
+  }
+});
+
+test('styles clip capture root overflow and bound suggest popup width within wrapper', () => {
+  const rawCss = require('node:fs').readFileSync(path.resolve(__dirname, '../styles.css'), 'utf8');
+  assert.match(rawCss, /\.jp-capture-root\.jp-capture-root\.jp-capture-root\s*\{[^}]*overflow:\s*clip;/);
+  assert.match(rawCss, /\.jp-tag-suggest\s*\{[^}]*box-sizing:\s*border-box;/);
+  assert.match(rawCss, /\.jp-tag-suggest\s*\{[^}]*min-width:\s*min\(140px,\s*100%\);/);
+  assert.match(rawCss, /\.jp-tag-suggest\s*\{[^}]*max-width:\s*min\(260px,\s*100%\);/);
+});
+
 })().catch(error => { console.error(error); process.exitCode = 1; });

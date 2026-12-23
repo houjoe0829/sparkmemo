@@ -4083,7 +4083,25 @@ export class JournalCaptureView extends ItemView {
       });
     });
     this.tagSuggestEl.toggleClass('jp-tag-suggest--hidden', false);
-    this.tagSuggestEl.querySelector<HTMLElement>('.jp-tag-suggest-item--active')?.scrollIntoView?.({ block: 'nearest' });
+    this.scrollSuggestItemIntoView(this.tagSuggestEl);
+  }
+
+  /** Scrolls only the suggest popup vertically so the active item stays visible without scrolling outer containers. */
+  private scrollSuggestItemIntoView(popupEl: HTMLElement) {
+    const active = popupEl.querySelector<HTMLElement>('.jp-tag-suggest-item--active');
+    if (!active || typeof active.offsetTop !== 'number' || !popupEl.clientHeight) return;
+    const style = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(popupEl)
+      : null;
+    const padTop = style ? parseFloat(style.paddingTop) || 0 : 0;
+    const padBottom = style ? parseFloat(style.paddingBottom) || 0 : 0;
+    const itemTop = active.offsetTop;
+    const itemBottom = itemTop + active.offsetHeight;
+    if (itemTop - padTop < popupEl.scrollTop) {
+      popupEl.scrollTop = Math.max(0, itemTop - padTop);
+    } else if (itemBottom + padBottom > popupEl.scrollTop + popupEl.clientHeight) {
+      popupEl.scrollTop = itemBottom + padBottom - popupEl.clientHeight;
+    }
   }
 
   /** Positions the popup near the line containing `charIndex`, flipping upward when viewport space below is tight. */
@@ -4094,16 +4112,26 @@ export class JournalCaptureView extends ItemView {
       const wrapperEl = this.inputWrapperEl || ta.parentElement;
       if (coords && wrapperEl) {
         const wrapperRect = wrapperEl.getBoundingClientRect();
+        // Reset horizontal offset before measuring so a stale left near the right edge cannot skew popup width.
+        popupEl.setCssStyles({ left: '0px' });
+        const popupWidth = Math.min(popupEl.offsetWidth || 260, wrapperRect.width);
         const popupHeight = popupEl.offsetHeight || 160;
-        const spaceBelow = window.innerHeight - coords.bottom;
-        const spaceAbove = coords.top;
+        const rootEl = typeof wrapperEl.closest === 'function'
+          ? wrapperEl.closest('.jp-capture-root')
+          : null;
+        const rootRect = rootEl?.getBoundingClientRect?.() ?? this.containerEl?.getBoundingClientRect?.();
+        const boundsTop = rootRect && rootRect.height > 0 ? Math.max(0, rootRect.top) : 0;
+        const boundsBottom = rootRect && rootRect.height > 0
+          ? Math.min(window.innerHeight, rootRect.bottom)
+          : window.innerHeight;
+        const spaceBelow = boundsBottom - coords.bottom;
+        const spaceAbove = coords.top - boundsTop;
         const top = spaceBelow < popupHeight + 12 && spaceAbove > spaceBelow
           ? coords.top - wrapperRect.top - popupHeight - 4
           : coords.bottom - wrapperRect.top + 2;
-        const maxLeft = Math.max(0, wrapperRect.width - 140);
+        const maxLeft = Math.max(0, wrapperRect.width - popupWidth);
         const left = Math.max(0, Math.min(coords.left - wrapperRect.left, maxLeft));
-        popupEl.style.left = `${left}px`;
-        popupEl.style.top = `${top}px`;
+        popupEl.setCssStyles({ left: `${left}px`, top: `${top}px` });
         return;
       }
     }
@@ -4298,7 +4326,7 @@ export class JournalCaptureView extends ItemView {
       });
     });
     this.mentionSuggestEl.toggleClass('jp-tag-suggest--hidden', false);
-    this.mentionSuggestEl.querySelector<HTMLElement>('.jp-tag-suggest-item--active')?.scrollIntoView?.({ block: 'nearest' });
+    this.scrollSuggestItemIntoView(this.mentionSuggestEl);
   }
 
   /** Positions the popup just below the line containing `charIndex` — reuses the tag popup's mirror-div measurement approach. */

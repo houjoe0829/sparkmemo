@@ -100,8 +100,12 @@
   padding: var(--jp-pane-pad);
   height: 100%;
   min-height: 0;
-  overflow: hidden;
   background: var(--background-primary);
+}
+/* Override Obsidian's .workspace-split.*.view-content { overflow: auto }
+   so popups or focus changes can never scroll the capture root sideways. */
+.jp-capture-root.jp-capture-root.jp-capture-root {
+  overflow: clip;
 }
 
 /* One scoped stacking context: the offline map is behind the existing live UI. */
@@ -390,8 +394,9 @@
 .jp-tag-suggest {
   position: absolute;
   z-index: 50;
-  min-width: 140px;
-  max-width: 260px;
+  box-sizing: border-box;
+  min-width: min(140px, 100%);
+  max-width: min(260px, 100%);
   max-height: 200px;
   overflow-y: auto;
   background: var(--background-primary);
