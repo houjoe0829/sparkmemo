@@ -24,7 +24,7 @@ export interface NoteReferenceMatch {
   label: string;
 }
 
-interface InlineCodeSpan {
+export interface InlineCodeSpan {
   from: number;
   to: number;
 }
@@ -60,7 +60,7 @@ export function formatWikilinkLabel(rawInner: string): string {
   return base || targetPart;
 }
 
-function findInlineCodeSpans(line: string): InlineCodeSpan[] {
+export function findInlineCodeSpans(line: string): InlineCodeSpan[] {
   const spans: InlineCodeSpan[] = [];
   let i = 0;
   while (i < line.length) {

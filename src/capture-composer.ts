@@ -7,6 +7,11 @@ import {
   clampSelectionOutsideNoteReferences,
   noteReferencePills,
 } from './note-reference-pills';
+import {
+  clampSelectionOutsideTagPills,
+  isPosTouchingLockedTagPill,
+  tagPills,
+} from './tag-pills';
 
 export interface CaptureInputElement extends HTMLElement {
   value: string;
@@ -15,6 +20,7 @@ export interface CaptureInputElement extends HTMLElement {
   placeholder: string;
   setSelectionRange(start: number, end: number, direction?: 'forward' | 'backward' | 'none'): void;
   getCoordsAtPos?(pos: number): { top: number; bottom: number; left: number; right: number } | null;
+  isPosTouchingLockedTagPill?(pos: number): boolean;
   readonly isCodeMirror?: boolean;
 }
 
@@ -73,6 +79,7 @@ export function createCaptureComposer(
     extensions: [
       history(),
       noteReferencePills(),
+      tagPills(),
       markdownLists({ handleRawNewlineFallback: options.isMobile === true }),
       keymap.of([...historyKeymap, ...standardKeymap]),
       EditorView.lineWrapping,
@@ -132,7 +139,8 @@ export function createCaptureComposer(
   };
 
   const setSelection = (start: number, end: number, direction?: 'forward' | 'backward' | 'none'): void => {
-    const { from, to } = clampSelectionOutsideNoteReferences(editor.state, start, end);
+    const afterRefs = clampSelectionOutsideNoteReferences(editor.state, start, end);
+    const { from, to } = clampSelectionOutsideTagPills(editor.state, afterRefs.from, afterRefs.to);
     editor.dispatch({
       selection: direction === 'backward'
         ? EditorSelection.range(to, from)
@@ -177,6 +185,7 @@ export function createCaptureComposer(
       right: coords.right,
     };
   };
+  element.isPosTouchingLockedTagPill = pos => isPosTouchingLockedTagPill(editor.state, pos);
 
   const onNativeInput = (event: Event): void => {
     if (!publishingInput && event.isTrusted) event.stopImmediatePropagation();

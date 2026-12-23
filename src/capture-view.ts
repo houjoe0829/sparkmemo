@@ -91,6 +91,7 @@ import {
   createCaptureComposer,
 } from './capture-composer';
 import { enhanceNoteReferencePills, NOTE_REF_PILL_ICON } from './note-reference-pills';
+import { enhanceTagPills } from './tag-pills';
 import { readExifCaptureDate, readExifGpsLocation } from './exif';
 import { reverseGeocodeCity } from './geocode';
 import { encodeWebp } from './webp-encoder';
@@ -1271,6 +1272,7 @@ export class JournalCaptureView extends ItemView {
         .then(() => {
           this.shortenBareLinks(bubble);
           enhanceNoteReferencePills(bubble);
+          enhanceTagPills(bubble);
         });
     }
     // Create every holder up front so the blocks keep their order regardless
@@ -1283,6 +1285,7 @@ export class JournalCaptureView extends ItemView {
     ).then(() => {
       this.shortenBareLinks(bubble);
       enhanceNoteReferencePills(bubble);
+      enhanceTagPills(bubble);
     });
   }
 
@@ -4094,6 +4097,10 @@ export class JournalCaptureView extends ItemView {
     const value = this.textareaEl.value;
     const caret = this.textareaEl.selectionStart;
     if (caret !== this.textareaEl.selectionEnd) {
+      this.closeTagSuggest();
+      return;
+    }
+    if (this.textareaEl.isPosTouchingLockedTagPill?.(caret)) {
       this.closeTagSuggest();
       return;
     }

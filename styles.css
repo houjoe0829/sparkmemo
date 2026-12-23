@@ -441,6 +441,59 @@
 .jp-timeline-bubble a.internal-link.jp-note-ref-pill.is-unresolved {
   opacity: 0.78;
 }
+/* Tag capsules shared by the composer and rendered memo cards. */
+.jp-tag-pill,
+.jp-capture-root .jp-timeline-bubble a.tag.jp-tag-pill {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: min(240px, 100%);
+  box-sizing: border-box;
+  padding: 0 7px;
+  margin-inline: 1px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--tag-border-color, color-mix(in srgb, var(--interactive-accent) 16%, transparent));
+  border-radius: 999px;
+  background-color: var(--tag-background, color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary)));
+  color: var(--tag-color, var(--text-accent));
+  font-family: inherit;
+  font-size: 0.875em;
+  font-weight: inherit;
+  line-height: 1.38;
+  vertical-align: baseline;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.jp-tag-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jp-tag-pill--composer {
+  user-select: none;
+  cursor: default;
+}
+.jp-tag-pill--composer:hover,
+.jp-tag-pill--selected {
+  border-color: color-mix(in srgb, var(--tag-color, var(--interactive-accent)) 38%, transparent);
+  background-color: var(--tag-background-hover, color-mix(in srgb, var(--interactive-accent) 18%, var(--background-primary)));
+}
+.jp-capture-root .jp-timeline-bubble a.tag.jp-tag-pill {
+  cursor: pointer;
+}
+.jp-capture-root .jp-timeline-bubble a.tag.jp-tag-pill:hover {
+  color: var(--tag-color-hover, var(--tag-color, var(--text-accent)));
+  text-decoration: none;
+  border-color: color-mix(in srgb, var(--tag-color, var(--interactive-accent)) 38%, transparent);
+  background-color: var(--tag-background-hover, color-mix(in srgb, var(--interactive-accent) 18%, var(--background-primary)));
+}
+.jp-capture-root .jp-timeline-bubble a.tag.jp-tag-pill:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
 /* Decorative hints use the existing input metrics; no input value or layout changes. */
 .jp-capture-placeholder-managed::placeholder { color: transparent; }
 .jp-capture-placeholder {
