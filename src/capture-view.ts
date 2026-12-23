@@ -2298,7 +2298,7 @@ export class JournalCaptureView extends ItemView {
       // 先补一个空格，避免 '#' 粘在前一个字符上失效。
       const needsSpace = before.length > 0 && !/\s$/.test(before);
       const insert = needsSpace ? ' #' : '#';
-      textarea.focus();
+      this.focusComposer();
       textarea.value = before + insert + after;
       const newPos = start + insert.length;
       textarea.setSelectionRange(newPos, newPos);
@@ -2319,7 +2319,7 @@ export class JournalCaptureView extends ItemView {
       const end = textarea.selectionEnd;
       const before = textarea.value.substring(0, start);
       const after = textarea.value.substring(end);
-      textarea.focus();
+      this.focusComposer();
       textarea.value = before + '@' + after;
       const newPos = start + 1;
       textarea.setSelectionRange(newPos, newPos);
@@ -3010,6 +3010,14 @@ export class JournalCaptureView extends ItemView {
    * new entry. `handleSubmit` already rebuilds the raw body from those on
    * save, so this round-trips cleanly.
    */
+  private focusComposer(options?: FocusOptions): void {
+    if (this.composerHandle) {
+      this.composerHandle.focus(options);
+    } else {
+      this.textareaEl?.focus(options);
+    }
+  }
+
   private async startEdit(day: DaySection, entry: JournalEntry): Promise<void> {
     if (
       this.editingEntry
@@ -3017,7 +3025,7 @@ export class JournalCaptureView extends ItemView {
       && this.editingEntry.entry.lineIndex === entry.lineIndex
     ) {
       if (this.currentTab !== 'capture') this.switchTab('capture');
-      this.textareaEl.focus();
+      this.focusComposer();
       return;
     }
     if (!(await this.confirmDiscardIfDirty())) return;
@@ -3080,7 +3088,10 @@ export class JournalCaptureView extends ItemView {
     }
 
     this.editInitialSnapshot = this.getComposerSnapshot();
-    this.textareaEl.focus();
+    const end = this.textareaEl.value.length;
+    this.focusComposer();
+    this.textareaEl.setSelectionRange(end, end);
+    this.composerHandle?.scrollToEnd();
     this.autoResizeTextarea();
     this.renderAttachmentList();
     this.renderLocationPill();
@@ -3842,7 +3853,7 @@ export class JournalCaptureView extends ItemView {
     if (Platform.isMobile) return;
     this.plugin.settings.captureZenMode = !this.zenMode;
     this.applyZenMode(this.plugin.settings.captureZenMode, true);
-    this.textareaEl.focus({ preventScroll: true });
+    this.focusComposer({ preventScroll: true });
     this.zenSaveQueue = this.zenSaveQueue.then(() => this.plugin.saveSettings()).catch(err => {
       console.error('[Spark Memo] save Zen mode failed', err);
       notice(t('capture.zenSaveFailed'));
@@ -3867,7 +3878,7 @@ export class JournalCaptureView extends ItemView {
   private focusZenComposer() {
     // Do not steal focus if the user left the composer while a write was pending.
     if (this.zenMode && this.currentTab === 'capture'
-      && this.inputCardEl.contains(this.textareaEl.ownerDocument.activeElement)) this.textareaEl.focus();
+      && this.inputCardEl.contains(this.textareaEl.ownerDocument.activeElement)) this.focusComposer();
   }
 
   private refreshSubmitState() {
@@ -4195,7 +4206,7 @@ export class JournalCaptureView extends ItemView {
     this.textareaEl.value = value.slice(0, range.start) + inserted + value.slice(range.end);
     const newPos = range.start + inserted.length;
     this.closeTagSuggest();
-    this.textareaEl.focus();
+    this.focusComposer();
     this.textareaEl.setSelectionRange(newPos, newPos);
     this.refreshSubmitState();
     this.autoResizeTextarea();
@@ -4352,7 +4363,7 @@ export class JournalCaptureView extends ItemView {
     this.textareaEl.value = value.slice(0, range.start) + inserted + value.slice(range.end);
     const newPos = range.start + inserted.length;
     this.closeMentionSuggest();
-    this.textareaEl.focus();
+    this.focusComposer();
     this.textareaEl.setSelectionRange(newPos, newPos);
     this.refreshSubmitState();
     this.autoResizeTextarea();

@@ -30,6 +30,10 @@ class Element {
     this.ownText = opts.text || '';
     this.value = opts.value || opts.attr?.value || '';
     this.placeholder = opts.attr?.placeholder || '';
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+    this.scrollTop = 0;
+    this.scrollHeight = 0;
     this.classList = { add: (...names) => this.addClass(...names), remove: (...names) => names.forEach(name => this.classes.delete(name)) };
   }
   get textContent() { return this.ownText + this.children.map(child => child.textContent).join(''); }
@@ -63,6 +67,7 @@ class Element {
   }
   contains(element) { return this === element || this.children.some(child => child.contains(element)); }
   focus() { focused = this; this.ownerDocument.activeElement = this; }
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
   getBoundingClientRect() { return { left: 0, bottom: 30 }; }
   querySelectorAll(selector) {
     const matches = el => {
@@ -2459,6 +2464,44 @@ test('styles clip capture root overflow and bound suggest popup width within wra
   assert.match(rawCss, /\.jp-tag-suggest\s*\{[^}]*box-sizing:\s*border-box;/);
   assert.match(rawCss, /\.jp-tag-suggest\s*\{[^}]*min-width:\s*min\(140px,\s*100%\);/);
   assert.match(rawCss, /\.jp-tag-suggest\s*\{[^}]*max-width:\s*min\(260px,\s*100%\);/);
+});
+
+test('startEdit places caret at end, scrolls composer to bottom, and keeps caret when refocusing same entry', async () => {
+  const { view } = composer();
+  const scrolled = [];
+  view.currentTab = 'capture';
+  view.app.vault.getAbstractFileByPath = () => null;
+  view.timelineScrollEl = { scrollTo(opts) { scrolled.push(opts); } };
+  view.textareaEl.scrollHeight = 320;
+  const day = { filePath: 'Daily Note/2026-12-23.md' };
+  const entry = {
+    lineIndex: 5,
+    timestamp: '10:30',
+    text: '第一行内容\n- 第二行列表\n![[Daily Note/attachments/photo.png]]\n[上海](geo:31.2304,121.4737)',
+  };
+  const expected = '第一行内容\n- 第二行列表';
+
+  await view.startEdit(day, entry);
+  assert.equal(view.textareaEl.value, expected);
+  assert.equal(focused, view.textareaEl);
+  assert.equal(view.textareaEl.selectionStart, expected.length);
+  assert.equal(view.textareaEl.selectionEnd, expected.length);
+  assert.equal(view.textareaEl.scrollTop, 320);
+  assert.deepEqual(plain(scrolled), [{ top: 0, behavior: 'smooth' }]);
+
+  focused = null;
+  view.textareaEl.setSelectionRange(2, 2);
+  await view.startEdit(day, entry);
+  assert.equal(focused, view.textareaEl);
+  assert.equal(view.textareaEl.selectionStart, 2);
+  assert.equal(view.textareaEl.selectionEnd, 2);
+});
+
+test('capture composer CodeMirror branch moves cursor to end on write, delegates focus, and scrolls scrollDOM', () => {
+  const src = require('node:fs').readFileSync(path.resolve(__dirname, '../src/capture-composer.ts'), 'utf8');
+  assert.match(src, /selection:\s*EditorSelection\.cursor\(text\.length\)/);
+  assert.match(src, /focus\(\)\s*\{\s*if\s*\(destroyed\)\s*return;\s*editor\.focus\(\);\s*\}/);
+  assert.match(src, /scrollToEnd\(\)\s*\{\s*if\s*\(destroyed\)\s*return;\s*editor\.scrollDOM\.scrollTop\s*=\s*editor\.scrollDOM\.scrollHeight;\s*\}/);
 });
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

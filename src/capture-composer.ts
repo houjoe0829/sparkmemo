@@ -17,6 +17,8 @@ export interface CaptureInputElement extends HTMLElement {
 export interface CaptureComposerHandle {
   readonly element: CaptureInputElement;
   readonly isCodeMirror: boolean;
+  focus(options?: FocusOptions): void;
+  scrollToEnd(): void;
   destroy(): void;
 }
 
@@ -45,6 +47,12 @@ export function createCaptureComposer(
     return {
       element: fallback,
       isCodeMirror: false,
+      focus(focusOptions?: FocusOptions) {
+        fallback.focus(focusOptions);
+      },
+      scrollToEnd() {
+        fallback.scrollTop = fallback.scrollHeight;
+      },
       destroy() {},
     };
   }
@@ -109,6 +117,7 @@ export function createCaptureComposer(
         }
         editor.dispatch({
           changes: { from, to: oldEnd, insert: text.slice(from, newEnd) },
+          selection: EditorSelection.cursor(text.length),
           annotations: Transaction.addToHistory.of(false),
         });
       }
@@ -180,6 +189,14 @@ export function createCaptureComposer(
   return {
     element,
     isCodeMirror: true,
+    focus() {
+      if (destroyed) return;
+      editor.focus();
+    },
+    scrollToEnd() {
+      if (destroyed) return;
+      editor.scrollDOM.scrollTop = editor.scrollDOM.scrollHeight;
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;
