@@ -372,6 +372,75 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+/* Note reference capsules in the composer and rendered memo cards (matching Koda). */
+.jp-note-ref-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: min(240px, 100%);
+  box-sizing: border-box;
+  padding: 0 6px;
+  margin-inline: 1px;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-primary));
+  color: var(--text-accent);
+  font: inherit;
+  line-height: 1.2;
+  vertical-align: baseline;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.jp-note-ref-pill-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  opacity: 0.78;
+  --icon-size: 12px;
+}
+.jp-note-ref-pill .jp-note-ref-pill-icon svg.svg-icon {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+.jp-note-ref-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jp-note-ref-pill--composer {
+  user-select: none;
+  cursor: default;
+}
+.jp-note-ref-pill--composer:hover,
+.jp-note-ref-pill--selected {
+  border-color: color-mix(in srgb, var(--interactive-accent) 38%, transparent);
+  background: color-mix(in srgb, var(--interactive-accent) 14%, var(--background-primary));
+}
+.jp-timeline-bubble a.internal-link.jp-note-ref-pill {
+  color: var(--text-accent);
+  text-decoration: none;
+  cursor: pointer;
+}
+.jp-timeline-bubble a.internal-link.jp-note-ref-pill:hover {
+  color: var(--text-accent);
+  text-decoration: none;
+  border-color: color-mix(in srgb, var(--interactive-accent) 38%, transparent);
+  background: color-mix(in srgb, var(--interactive-accent) 14%, var(--background-primary));
+}
+.jp-timeline-bubble a.internal-link.jp-note-ref-pill:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+.jp-timeline-bubble a.internal-link.jp-note-ref-pill.is-unresolved {
+  opacity: 0.78;
+}
 /* Decorative hints use the existing input metrics; no input value or layout changes. */
 .jp-capture-placeholder-managed::placeholder { color: transparent; }
 .jp-capture-placeholder {
@@ -417,6 +486,32 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.jp-mention-suggest-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.jp-mention-suggest-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  --icon-size: 14px;
+}
+.jp-mention-suggest-item .jp-mention-suggest-icon svg.svg-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+.jp-mention-suggest-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .jp-tag-suggest-item--active,
 .jp-tag-suggest-item:hover {

@@ -90,6 +90,7 @@ import {
   type CaptureInputElement,
   createCaptureComposer,
 } from './capture-composer';
+import { enhanceNoteReferencePills, NOTE_REF_PILL_ICON } from './note-reference-pills';
 import { readExifCaptureDate, readExifGpsLocation } from './exif';
 import { reverseGeocodeCity } from './geocode';
 import { encodeWebp } from './webp-encoder';
@@ -1260,7 +1261,10 @@ export class JournalCaptureView extends ItemView {
     const blocks = splitMarkdownBlocks(bodyText);
     if (blocks.length <= 1) {
       return MarkdownRenderer.render(this.app, bodyText, bubble, sourcePath, scope)
-        .then(() => this.shortenBareLinks(bubble));
+        .then(() => {
+          this.shortenBareLinks(bubble);
+          enhanceNoteReferencePills(bubble);
+        });
     }
     // Create every holder up front so the blocks keep their order regardless
     // of which render promise settles first.
@@ -1269,7 +1273,10 @@ export class JournalCaptureView extends ItemView {
       blocks.map((block, i) =>
         MarkdownRenderer.render(this.app, block, holders[i], sourcePath, scope),
       ),
-    ).then(() => this.shortenBareLinks(bubble));
+    ).then(() => {
+      this.shortenBareLinks(bubble);
+      enhanceNoteReferencePills(bubble);
+    });
   }
 
   /**
@@ -4327,7 +4334,15 @@ export class JournalCaptureView extends ItemView {
     this.mentionSuggestEl.empty();
     this.mentionSuggestMatches.forEach((file, i) => {
       const item = this.mentionSuggestEl.createDiv({
-        cls: 'jp-tag-suggest-item' + (i === this.mentionSuggestIndex ? ' jp-tag-suggest-item--active' : ''),
+        cls: 'jp-tag-suggest-item jp-mention-suggest-item' + (i === this.mentionSuggestIndex ? ' jp-tag-suggest-item--active' : ''),
+      });
+      const iconEl = item.createSpan({
+        cls: 'jp-mention-suggest-icon',
+        attr: { 'aria-hidden': 'true' },
+      });
+      setIcon(iconEl, NOTE_REF_PILL_ICON);
+      item.createSpan({
+        cls: 'jp-mention-suggest-label',
         text: file.basename,
       });
       // mousedown (not click) fires before the textarea's blur handler runs.

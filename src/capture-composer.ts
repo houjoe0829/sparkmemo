@@ -3,6 +3,10 @@ import { EditorSelection, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 
 import { markdownLists } from './markdown-lists';
+import {
+  clampSelectionOutsideNoteReferences,
+  noteReferencePills,
+} from './note-reference-pills';
 
 export interface CaptureInputElement extends HTMLElement {
   value: string;
@@ -68,6 +72,7 @@ export function createCaptureComposer(
     doc,
     extensions: [
       history(),
+      noteReferencePills(),
       markdownLists({ handleRawNewlineFallback: options.isMobile === true }),
       keymap.of([...historyKeymap, ...standardKeymap]),
       EditorView.lineWrapping,
@@ -127,9 +132,7 @@ export function createCaptureComposer(
   };
 
   const setSelection = (start: number, end: number, direction?: 'forward' | 'backward' | 'none'): void => {
-    const length = editor.state.doc.length;
-    const from = Math.max(0, Math.min(length, start));
-    const to = Math.max(from, Math.min(length, end));
+    const { from, to } = clampSelectionOutsideNoteReferences(editor.state, start, end);
     editor.dispatch({
       selection: direction === 'backward'
         ? EditorSelection.range(to, from)

@@ -2453,6 +2453,12 @@ test('renderTagSuggestList and renderMentionSuggestList scroll popup internally 
     // Item 3: top=88, bottom=116, padBottom=4 => scrollTop = 120 - 100 = 20.
     assert.equal(mentionPopup.scrollTop, 20);
     assert.equal(scrollIntoViewCalls, 0);
+    const firstMentionItem = mentionPopup.children[0];
+    assert.ok(firstMentionItem.classes.has('jp-mention-suggest-item'));
+    assert.equal(firstMentionItem.children[0].icon, 'file-text');
+    assert.equal(firstMentionItem.children[0].getAttribute('aria-hidden'), 'true');
+    assert.equal(firstMentionItem.children[0].getAttribute('title'), undefined);
+    assert.equal(firstMentionItem.children[1].textContent, 'One');
   } finally {
     runtimeWindow.getComputedStyle = prevGetComputedStyle;
   }
