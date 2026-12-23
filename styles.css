@@ -589,6 +589,7 @@
   pointer-events: none;
 }
 .jp-capture-card:hover .jp-capture-zen-btn,
+.jp-capture-card-hovered .jp-capture-zen-btn,
 .jp-capture-zen-btn:focus-visible,
 .jp-capture-zen .jp-capture-zen-btn {
   opacity: 1;
@@ -1196,7 +1197,8 @@
   pointer-events: none;
 }
 /* Reveal only on card hover; opacity preserves the submit button position. */
-.jp-capture-card:hover .jp-capture-submit-shortcut {
+.jp-capture-card:hover .jp-capture-submit-shortcut,
+.jp-capture-card-hovered .jp-capture-submit-shortcut {
   opacity: 1;
 }
 @container jp-composer-actions (max-width: 260px) {

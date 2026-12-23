@@ -194,6 +194,11 @@ export class JournalCaptureView extends ItemView {
   private zenClosed = false;
   private zenBtn: HTMLButtonElement | null = null;
   private zenCloseBtn: HTMLButtonElement | null = null;
+  private cardHoverRoot: HTMLElement | null = null;
+  private cardHovered = false;
+  private cardHoverSuppressedLeave = false;
+  private cardHoverReconcileTimer: number | null = null;
+  private cardHoverOutsidePointerCleanup: (() => void) | null = null;
   /** Serialize rapid toggles so the last choice is the last persisted write. */
   private zenSaveQueue: Promise<void> = Promise.resolve();
   private recentTagsSaveQueue: Promise<void> = Promise.resolve();
@@ -547,8 +552,7 @@ export class JournalCaptureView extends ItemView {
     // Capture pane (default visible)
     this.capturePaneEl = (root as HTMLElement).createDiv({ cls: 'jp-pane jp-pane-capture' });
     this.buildInputCard(this.capturePaneEl);
-    this.registerDomEvent(this.inputCardEl, 'pointerenter', () => root.addClass('jp-capture-card-hovered'));
-    this.registerDomEvent(this.inputCardEl, 'pointerleave', () => root.removeClass('jp-capture-card-hovered'));
+    this.setupCardHoverTracking(root as HTMLElement);
     this.setupCapturePlaceholder();
     this.restoreSavedDraft();
     this.buildConflictBanner(this.capturePaneEl);
@@ -645,6 +649,8 @@ export class JournalCaptureView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.setCardHovered(false);
+    this.cardHoverRoot = null;
     this.mobilePaddingCleanup?.();
     this.mobilePaddingCleanup = null;
     this.closeRecordingFn?.();
@@ -919,6 +925,7 @@ export class JournalCaptureView extends ItemView {
     }
     const prevTab = this.currentTab;
     this.currentTab = tab;
+    if (tab !== 'capture') this.setCardHovered(false);
     // Any navigation other than "into the tag tab" drops the remembered origin.
     if (tab !== 'tag') this.tagReturnTab = null;
     if (prevTab === 'location' && tab !== 'location') this.teardownMap();
@@ -1632,10 +1639,12 @@ export class JournalCaptureView extends ItemView {
     this.textareaEl.addEventListener('compositionstart', () => {
       this.inputComposing = true;
       this.compositionEndedAt = -Infinity;
+      this.onCardCompositionStart();
     });
     this.textareaEl.addEventListener('compositionend', (event: CompositionEvent) => {
       this.inputComposing = false;
       this.compositionEndedAt = event.timeStamp;
+      this.onCardCompositionEnd();
     });
     this.textareaEl.addEventListener('keydown', (e: KeyboardEvent) => {
       // IME confirmation must never save or select a tag/note suggestion.
@@ -3768,6 +3777,125 @@ export class JournalCaptureView extends ItemView {
     // Ignore auto-repeat; handleSubmit itself protects in-flight writes.
     if (!e.repeat) void this.handleSubmit();
     return true;
+  }
+
+  private setupCardHoverTracking(root: HTMLElement): void {
+    this.cardHoverRoot = root;
+    this.setCardHovered(false);
+    if (Platform.isMobile) return;
+    this.registerDomEvent(this.inputCardEl, 'pointerenter', (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      this.clearCardHoverReconcile();
+      this.setCardHovered(true);
+    });
+    this.registerDomEvent(this.inputCardEl, 'pointerleave', (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      if (
+        this.cardHovered
+        && e.relatedTarget === null
+        && this.inputComposing
+        && this.isPointInsideInputCard(e.clientX, e.clientY)
+      ) {
+        this.cardHoverSuppressedLeave = true;
+        this.watchPointerOutsideCard();
+        return;
+      }
+      this.setCardHovered(false);
+    });
+    const doc = root.ownerDocument;
+    const win = doc?.defaultView ?? window;
+    this.registerDomEvent(win, 'blur', () => this.setCardHovered(false));
+    if (doc && typeof doc.addEventListener === 'function') {
+      this.registerDomEvent(doc, 'visibilitychange', () => {
+        if (doc.visibilityState === 'hidden') this.setCardHovered(false);
+      });
+    }
+  }
+
+  private onCardCompositionStart(): void {
+    if (this.cardHoverReconcileTimer !== null) {
+      window.clearTimeout(this.cardHoverReconcileTimer);
+      this.cardHoverReconcileTimer = null;
+    }
+    if (
+      !Platform.isMobile
+      && !this.cardHovered
+      && typeof this.inputCardEl?.matches === 'function'
+      && this.inputCardEl.matches(':hover')
+    ) {
+      this.setCardHovered(true);
+    }
+  }
+
+  private onCardCompositionEnd(): void {
+    this.scheduleCardHoverReconcile();
+  }
+
+  private setCardHovered(hovered: boolean): void {
+    this.cardHovered = hovered;
+    this.cardHoverRoot?.toggleClass('jp-capture-card-hovered', hovered);
+    if (!hovered) this.clearCardHoverReconcile();
+  }
+
+  private clearCardHoverReconcile(): void {
+    this.cardHoverSuppressedLeave = false;
+    if (this.cardHoverReconcileTimer !== null) {
+      window.clearTimeout(this.cardHoverReconcileTimer);
+      this.cardHoverReconcileTimer = null;
+    }
+    this.cardHoverOutsidePointerCleanup?.();
+    this.cardHoverOutsidePointerCleanup = null;
+  }
+
+  private isPointInsideInputCard(x: number, y: number): boolean {
+    const rect = this.inputCardEl?.getBoundingClientRect?.();
+    return !!rect
+      && rect.width > 0
+      && rect.height > 0
+      && x >= rect.left
+      && x <= rect.right
+      && y >= rect.top
+      && y <= rect.bottom;
+  }
+
+  private watchPointerOutsideCard(): void {
+    if (this.cardHoverOutsidePointerCleanup) return;
+    const doc = this.inputCardEl?.ownerDocument;
+    if (!doc || typeof doc.addEventListener !== 'function') return;
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerType === 'touch') return;
+      const target = ev.target;
+      const inside = target !== null
+        && typeof this.inputCardEl?.contains === 'function'
+        && this.inputCardEl.contains(target as Node);
+      if (inside) {
+        this.clearCardHoverReconcile();
+        this.setCardHovered(true);
+      } else {
+        this.setCardHovered(false);
+      }
+    };
+    doc.addEventListener('pointermove', onMove, { passive: true, capture: true });
+    this.cardHoverOutsidePointerCleanup = () => {
+      if (typeof doc.removeEventListener === 'function') {
+        doc.removeEventListener('pointermove', onMove, { capture: true });
+      }
+    };
+  }
+
+  private scheduleCardHoverReconcile(): void {
+    if (!this.cardHoverSuppressedLeave || !this.cardHovered) return;
+    if (this.cardHoverReconcileTimer !== null) {
+      window.clearTimeout(this.cardHoverReconcileTimer);
+    }
+    this.cardHoverReconcileTimer = window.setTimeout(() => {
+      this.cardHoverReconcileTimer = null;
+      if (!this.cardHoverSuppressedLeave || this.inputComposing) return;
+      const stillHovered = typeof this.inputCardEl?.matches === 'function'
+        && this.inputCardEl.matches(':hover');
+      if (stillHovered) this.clearCardHoverReconcile();
+      else this.setCardHovered(false);
+    }, 150);
   }
 
   /** An additional exit, not a panel-close action; CSS scopes background hover to Zen. */

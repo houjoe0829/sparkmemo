@@ -1669,7 +1669,7 @@ test('microphone permission failure restores save availability', async () => {
 test('shortcut hint is hover-only across the entire input card and retains its layout slot', () => {
   const css = assertionCss(path.join(root, 'styles.css'));
   assert.match(css, /\.jp-capture-submit-shortcut\s*\{\s*display:\s*inline-block;\s*opacity:\s*0;/);
-  assert.match(css, /\.jp-capture-card:hover \.jp-capture-submit-shortcut\s*\{\s*opacity:\s*1;/);
+  assert.match(css, /\.jp-capture-card:hover \.jp-capture-submit-shortcut,\s*\.jp-capture-card-hovered \.jp-capture-submit-shortcut\s*\{\s*opacity:\s*1;/);
   assert.doesNotMatch(css, /:focus(?:-within|-visible)?[^{}]*\.jp-capture-submit-shortcut/);
 });
 
@@ -2079,6 +2079,7 @@ test('desktop Zen styles scope hidden tabs/timeline and retain hover, keyboard, 
   const css = assertionCss(path.resolve(__dirname, '../styles.css'));
   assert.match(css, /\.jp-capture-zen-btn\s*\{\s*opacity:\s*0;\s*pointer-events:\s*none;/);
   assert.match(css, /\.jp-capture-card:hover \.jp-capture-zen-btn,/);
+  assert.match(css, /\.jp-capture-card-hovered \.jp-capture-zen-btn,/);
   assert.match(css, /\.jp-capture-zen-btn:focus-visible,/);
   assert.match(css, /\.jp-capture-zen \.jp-capture-zen-btn\s*\{/);
   assert.doesNotMatch(css, /\.is-mobile \.jp-capture-zen-btn/);
@@ -2589,6 +2590,173 @@ test('toolbar # and @ buttons insert triggers, add leading space for @, open sug
     assert.equal(view.mentionSuggestRange, null);
   } finally {
     runtimeWindow.setTimeout = prevSetTimeout;
+  }
+});
+
+test('desktop card hover stays stable across macOS Pinyin IME spurious pointerleave and cleans up reliably', () => {
+  const { view, root } = composer({ mac: true, mobile: false });
+  const registered = [];
+  view.registerDomEvent = (target, type, handler) => {
+    registered.push({ target, type, handler });
+  };
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const mockWin = {
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.set(type, (winListeners.get(type) || []).filter(item => item !== fn));
+    },
+  };
+  const mockDoc = {
+    defaultView: mockWin,
+    visibilityState: 'visible',
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.set(type, (docListeners.get(type) || []).filter(item => item !== fn));
+    },
+  };
+  root.ownerDocument = mockDoc;
+  view.inputCardEl.ownerDocument = mockDoc;
+  let cardNativeHover = false;
+  view.inputCardEl.matches = (sel) => sel === ':hover' ? cardNativeHover : false;
+  view.inputCardEl.getBoundingClientRect = () => ({
+    left: 100, top: 100, right: 400, bottom: 240, width: 300, height: 140,
+  });
+
+  const emitRegistered = (target, type, event = {}) => {
+    for (const item of registered) {
+      if (item.target === target && item.type === type) item.handler(event);
+    }
+  };
+  const emitTextarea = (type, event = {}) => {
+    (view.textareaEl.listeners[type] || []).forEach(fn => fn(event));
+  };
+  const emitDoc = (type, event = {}) => {
+    for (const fn of [...(docListeners.get(type) || [])]) fn(event);
+  };
+  const hasHovered = () => root.classes.has('jp-capture-card-hovered');
+
+  const prevSetTimeout = runtimeWindow.setTimeout;
+  const prevClearTimeout = runtimeWindow.clearTimeout;
+  let nextTimerId = 1;
+  const timers = new Map();
+  runtimeWindow.setTimeout = (fn, delay) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, delay });
+    return id;
+  };
+  runtimeWindow.clearTimeout = (id) => {
+    timers.delete(id);
+  };
+  const flushTimers = () => {
+    for (const [id, timer] of [...timers.entries()]) {
+      timers.delete(id);
+      timer.fn();
+    }
+  };
+
+  try {
+    view.setupCardHoverTracking(root);
+    assert.equal(hasHovered(), false);
+
+    // 1. Touch pointerenter must not add hovered state.
+    emitRegistered(view.inputCardEl, 'pointerenter', { pointerType: 'touch' });
+    assert.equal(hasHovered(), false);
+
+    // 2. Mouse pointerenter adds hovered state.
+    emitRegistered(view.inputCardEl, 'pointerenter', { pointerType: 'mouse' });
+    assert.equal(hasHovered(), true);
+
+    // 3. During composition, spurious leave (relatedTarget null, inside rect) keeps hover;
+    //    compositionend + returning pointerenter cancels reconcile timer and keeps hover active.
+    emitTextarea('compositionstart');
+    cardNativeHover = false;
+    emitRegistered(view.inputCardEl, 'pointerleave', {
+      pointerType: 'mouse', relatedTarget: null, clientX: 200, clientY: 160,
+    });
+    assert.equal(hasHovered(), true);
+    assert.equal((docListeners.get('pointermove') || []).length, 1);
+
+    emitTextarea('compositionend', { timeStamp: 100 });
+    assert.equal(timers.size, 1);
+    assert.equal([...timers.values()][0].delay, 150);
+
+    cardNativeHover = true;
+    emitRegistered(view.inputCardEl, 'pointerenter', { pointerType: 'mouse' });
+    assert.equal(hasHovered(), true);
+    assert.equal(timers.size, 0);
+    assert.equal((docListeners.get('pointermove') || []).length, 0);
+
+    // 4. Genuine pointerleave (non-null relatedTarget or outside rect) clears immediately even while composing.
+    emitTextarea('compositionstart');
+    emitRegistered(view.inputCardEl, 'pointerleave', {
+      pointerType: 'mouse', relatedTarget: new Element('div'), clientX: 200, clientY: 160,
+    });
+    assert.equal(hasHovered(), false);
+
+    emitRegistered(view.inputCardEl, 'pointerenter', { pointerType: 'mouse' });
+    assert.equal(hasHovered(), true);
+    emitRegistered(view.inputCardEl, 'pointerleave', {
+      pointerType: 'mouse', relatedTarget: null, clientX: 50, clientY: 160,
+    });
+    assert.equal(hasHovered(), false);
+    emitTextarea('compositionend', { timeStamp: 200 });
+
+    // 5. After a suppressed IME leave, pointermove outside inputCardEl clears hover and removes listener.
+    emitRegistered(view.inputCardEl, 'pointerenter', { pointerType: 'mouse' });
+    emitTextarea('compositionstart');
+    emitRegistered(view.inputCardEl, 'pointerleave', {
+      pointerType: 'mouse', relatedTarget: null, clientX: 200, clientY: 160,
+    });
+    assert.equal(hasHovered(), true);
+    assert.equal((docListeners.get('pointermove') || []).length, 1);
+    emitDoc('pointermove', { pointerType: 'mouse', target: new Element('div') });
+    assert.equal(hasHovered(), false);
+    assert.equal((docListeners.get('pointermove') || []).length, 0);
+    emitTextarea('compositionend', { timeStamp: 300 });
+
+    // 6. After a suppressed IME leave and compositionend with no returning pointerenter,
+    //    150 ms reconcile clears hover when :hover is false, and keeps it when :hover is true.
+    emitRegistered(view.inputCardEl, 'pointerenter', { pointerType: 'mouse' });
+    emitTextarea('compositionstart');
+    emitRegistered(view.inputCardEl, 'pointerleave', {
+      pointerType: 'mouse', relatedTarget: null, clientX: 200, clientY: 160,
+    });
+    emitTextarea('compositionend', { timeStamp: 400 });
+    cardNativeHover = false;
+    flushTimers();
+    assert.equal(hasHovered(), false);
+    assert.equal((docListeners.get('pointermove') || []).length, 0);
+
+    emitRegistered(view.inputCardEl, 'pointerenter', { pointerType: 'mouse' });
+    emitTextarea('compositionstart');
+    emitRegistered(view.inputCardEl, 'pointerleave', {
+      pointerType: 'mouse', relatedTarget: null, clientX: 200, clientY: 160,
+    });
+    emitTextarea('compositionend', { timeStamp: 500 });
+    cardNativeHover = true;
+    flushTimers();
+    assert.equal(hasHovered(), true);
+    assert.equal((docListeners.get('pointermove') || []).length, 0);
+
+    // 7. Window blur clears hovered state.
+    emitRegistered(mockWin, 'blur');
+    assert.equal(hasHovered(), false);
+
+    // 8. compositionstart syncs hovered state when :hover is already true before any pointerenter.
+    cardNativeHover = true;
+    emitTextarea('compositionstart');
+    assert.equal(hasHovered(), true);
+    emitTextarea('compositionend', { timeStamp: 600 });
+  } finally {
+    runtimeWindow.setTimeout = prevSetTimeout;
+    runtimeWindow.clearTimeout = prevClearTimeout;
   }
 });
 
