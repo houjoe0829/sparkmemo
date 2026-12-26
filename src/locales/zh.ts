@@ -157,6 +157,8 @@ const zh: TranslationDictionary = {
   "location.zoomIn": "放大地图",
   "location.zoomOut": "缩小地图",
   "location.resetZoom": "重置缩放",
+  "location.menuViewNearby": "查看周边记录",
+  "location.menuOpenInMap": "在地图中打开",
   "tag.aggregation": "标签聚合",
   "tag.backToList": "返回标签列表",
   "tag.all": "全部标签",

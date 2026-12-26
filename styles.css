@@ -1011,8 +1011,9 @@
   display: none;
 }
 
-/* Location chip next to the timeline timestamp — same pill styling, but
-   rendered as a clickable <a href="maps://..."> rather than a <div>. */
+/* Location chip next to the timeline timestamp — same pill styling, rendered
+   as a clickable <button type="button"> that opens a menu with nearby memos
+   and open-in-Maps actions. */
 .jp-location-chip {
   margin-left: 6px;
   cursor: pointer;
@@ -1024,7 +1025,27 @@
   text-overflow: ellipsis;
 }
 .jp-location-chip.jp-location-chip.jp-location-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  height: auto;
+  min-height: 0;
+  line-height: normal;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--jp-tl-dot) 12%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 26%, transparent);
+  color: var(--jp-tl-dot);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
   text-decoration: none;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.jp-location-chip.jp-location-chip.jp-location-chip:hover {
+  background: color-mix(in srgb, var(--jp-tl-dot) 18%, var(--background-primary));
 }
 
 /* Follow-up / Thread pill rendered inline with the timestamp and location chip. */

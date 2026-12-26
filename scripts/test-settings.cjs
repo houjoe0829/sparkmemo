@@ -204,7 +204,7 @@ const obsidian = {
     register(modifiers, key, callback) { this.bindings.push({ modifiers, key, callback }); }
   },
   Plugin: class { constructor(app) { this.app = app; } },
-  Component: class { load() {} unload() {} }, ItemView: class {}, Modal: TestModal, MarkdownView: class {},
+  Component: class { load() {} unload() {} register() {} }, ItemView: class {}, Modal: TestModal, MarkdownView: class {},
   PluginSettingTab: class {
     constructor(app) { this.app = app; this.containerEl = new Element(); }
   },
@@ -2803,6 +2803,185 @@ test('thread chip renders inline with count and opens/closes Thread detail view 
     runtimeWindow.app.internalPlugins = originalInternalPlugins;
     runtimeWindow.app.vault = originalVault;
     runtimeWindow.moment = originalWindowMoment;
+  }
+});
+
+test('location chip opens two-option menu, launches default maps, drills into same-name memos, and restores caller state', async () => {
+  const moment = require('moment');
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  const originalVault = runtimeWindow.app.vault;
+  const originalWindowMoment = runtimeWindow.moment;
+  const originalWindowOpen = runtimeWindow.open;
+  try {
+    setup({ language: 'zh' });
+    const dayOne = new TFile('Daily/2026-06-01.md');
+    const dayTwo = new TFile('Daily/2026-06-02.md');
+    const files = [dayOne, dayTwo];
+    const contents = new Map([
+      [dayOne.path, '## Memo\n- 09:00 晨跑 [西湖区](geo:30.2741,120.1551) ^sm-loc001\n'],
+      [dayTwo.path, '## Memo\n- 15:30 喝咖啡 [西湖区](geo:30.2592,120.1303) [[2026-06-01#^sm-loc001|↩]]\n- 18:00 散步 [滨江区](geo:30.2084,120.2121)\n'],
+    ]);
+    setupDailyNotesMock(files, moment);
+
+    const openedUrls = [];
+    runtimeWindow.open = (url, target) => { openedUrls.push([url, target]); };
+
+    const view = Object.create(JournalCaptureView.prototype);
+    const root = new Element();
+    view.containerEl = root;
+    view.buildTabBar(root);
+    view.capturePaneEl = new Element();
+    view.statsPaneEl = new Element();
+    view.inputCardEl = new Element();
+    view.timelineEl = new Element();
+    view.timelineScrollEl = new Element();
+    view.sentinelEl = new Element('div', { cls: 'jp-timeline-sentinel' });
+    view.days = [];
+    view.mountedEntryHeads = new Set();
+    view.currentTab = 'capture';
+    view.currentDate = moment('2026-06-02');
+    view.searchActive = false;
+    view.searchQuery = '';
+    view.showingSearchRewind = false;
+    view.searchVersion = 0;
+    view.searchDebounceTimer = null;
+    view.lastRandomMemo = null;
+    view.locationIndex = null;
+    view.locationLoading = false;
+    view.locationLoadPromise = null;
+    view.selectedLocationCity = null;
+    view.locationViewMode = 'map';
+    view.locationDrilled = false;
+    view.locationDrillSource = 'list';
+    view.locationReturnState = null;
+    view.selectedTag = null;
+    view.tagReturnTab = null;
+    view.activeThreadKey = null;
+    view.threadReturnState = null;
+    view.threadIndex = null;
+    view.threadLoadPromise = null;
+    view.recordingBusy = false;
+    view.zenMode = false;
+    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => files.find(f => f.path === p) || null,
+        cachedRead: async f => contents.get(f.path),
+      },
+      metadataCache: {
+        getFirstLinkpathDest: linkText => files.find(f => f.basename === linkText) || null,
+      },
+    };
+    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
+    for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu', 'setCardHovered']) view[method] = () => {};
+    let mapRenderCount = 0;
+    view.renderLocationMap = () => { mapRenderCount++; };
+    view.teardownMap = () => {};
+    view.fullRebuild = async () => {};
+    const rewindCalls = [];
+    view.showSearchRewind = async (opts) => {
+      rewindCalls.push(opts);
+      view.showingSearchRewind = true;
+      if (opts?.rerollRandom) view.lastRandomMemo = { filePath: dayOne.path, date: moment('2026-06-01'), entry: { timestamp: '09:00', text: '晨跑', lineIndex: 0 } };
+    };
+    const flushPromises = () => new Promise(resolve => setImmediate(resolve));
+
+    // 1. Chip renders as <button type="button"> with aria-label and no title; placeholder keeps retry button
+    const head = new Element();
+    const day = { filePath: dayOne.path, date: moment('2026-06-01'), el: new Element(), scope: { register() {} } };
+    const entry = { timestamp: '09:00', text: '晨跑 [西湖区](geo:30.2741,120.1551)', lineIndex: 0 };
+    const loc = { latitude: 30.2741, longitude: 120.1551, name: '西湖区' };
+    view.renderLocationChip(head, day, entry, loc);
+    const chip = head.querySelector('.jp-location-chip');
+    assert.ok(chip);
+    assert.equal(chip.tagName, 'button');
+    assert.equal(chip.getAttribute('type'), 'button');
+    assert.equal(chip.getAttribute('aria-label'), '西湖区');
+    assert.equal(chip.getAttribute('title'), undefined);
+    assert.equal(head.querySelector('.jp-capture-time-pill-clear'), null);
+
+    const placeholderHead = new Element();
+    view.renderLocationChip(placeholderHead, day, entry, { latitude: 30.2741, longitude: 120.1551, name: t('location.placeholder') });
+    assert.ok(placeholderHead.querySelector('.jp-location-chip'));
+    assert.ok(placeholderHead.querySelector('.jp-capture-time-pill-clear'));
+
+    // 2. Clicking chip opens Menu with exact order and icons
+    await chip.click();
+    assert.deepEqual(Menu.latest.items.map(item => item.title), ['查看周边记录', '在地图中打开']);
+    assert.deepEqual(Menu.latest.items.map(item => item.icon), ['map-pin', 'external-link']);
+
+    // 3. Selecting "在地图中打开" invokes window.open with maps:// URL
+    await Menu.latest.choose('在地图中打开');
+    assert.deepEqual(plain(openedUrls), [['maps://?ll=30.2741,120.1551&q=%E8%A5%BF%E6%B9%96%E5%8C%BA', '_blank']]);
+
+    // 4. Cold start from capture tab (locationIndex is null): no map flash, lists same-name memos, Back restores scrollTop
+    view.timelineScrollEl.scrollTop = 240;
+    await chip.click();
+    await Menu.latest.choose('查看周边记录');
+    await flushPromises();
+    assert.equal(mapRenderCount, 0);
+    assert.equal(view.currentTab, 'location');
+    assert.equal(view.locationDrilled, true);
+    assert.equal(view.selectedLocationCity, '西湖区');
+    assert.equal(view.locationTitleEl.textContent, '西湖区');
+    assert.deepEqual(
+      view.timelineEl.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent),
+      ['喝咖啡', '晨跑'],
+    );
+    await view.locationBackBtn.click();
+    await flushPromises();
+    assert.equal(view.currentTab, 'capture');
+    assert.equal(view.locationBarEl.hidden, true);
+    assert.equal(view.inputCardEl.hidden, false);
+    assert.equal(view.timelineScrollEl.scrollTop, 240);
+
+    // 5. From search empty state: Back restores rewind without rerolling lastRandomMemo and restores scrollTop
+    view.switchTab('search');
+    await flushPromises();
+    const initialRandom = view.lastRandomMemo;
+    assert.ok(initialRandom);
+    view.timelineScrollEl.scrollTop = 180;
+    await chip.click();
+    await Menu.latest.choose('查看周边记录');
+    await flushPromises();
+    assert.equal(view.currentTab, 'location');
+    await view.locationBackBtn.click();
+    await flushPromises();
+    assert.equal(view.currentTab, 'search');
+    assert.equal(view.searchBarEl.hidden, false);
+    assert.equal(view.lastRandomMemo, initialRandom);
+    assert.deepEqual(plain(rewindCalls.slice(-1)), [{ rerollRandom: false }]);
+    assert.equal(view.timelineScrollEl.scrollTop, 180);
+
+    // 6. From Thread detail view: Back returns to Thread first, then Thread Back returns to original tab
+    view.switchTab('capture');
+    await flushPromises();
+    view.openThreadView(`${dayOne.path}#sm-loc001`);
+    await flushPromises();
+    view.timelineScrollEl.scrollTop = 95;
+    await chip.click();
+    await Menu.latest.choose('查看周边记录');
+    await flushPromises();
+    assert.equal(view.currentTab, 'location');
+    assert.equal(view.activeThreadKey, null);
+    await view.locationBackBtn.click();
+    await flushPromises();
+    assert.ok(view.activeThreadKey && view.activeThreadKey.endsWith('#sm-loc001'));
+    assert.equal(view.threadBarEl.hidden, false);
+    assert.equal(view.timelineScrollEl.scrollTop, 95);
+    await view.threadBackBtn.click();
+    await flushPromises();
+    assert.equal(view.activeThreadKey, null);
+    assert.equal(view.currentTab, 'capture');
+    assert.equal(view.inputCardEl.hidden, false);
+  } finally {
+    obsidian.moment = stub;
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+    runtimeWindow.app.vault = originalVault;
+    runtimeWindow.moment = originalWindowMoment;
+    runtimeWindow.open = originalWindowOpen;
   }
 });
 

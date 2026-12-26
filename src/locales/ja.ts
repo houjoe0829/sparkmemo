@@ -157,6 +157,8 @@ const dictionary: TranslationDictionary = {
   "location.zoomIn": "地図を拡大",
   "location.zoomOut": "地図を縮小",
   "location.resetZoom": "ズームをリセット",
+  "location.menuViewNearby": "周辺のメモを見る",
+  "location.menuOpenInMap": "マップで開く",
   "tag.aggregation": "タグ",
   "tag.backToList": "タグの一覧に戻る",
   "tag.all": "すべてのタグ",

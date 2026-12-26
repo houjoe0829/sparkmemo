@@ -157,6 +157,8 @@ const dictionary: TranslationDictionary = {
   "location.zoomIn": "放大地圖",
   "location.zoomOut": "縮小地圖",
   "location.resetZoom": "重設縮放",
+  "location.menuViewNearby": "查看周邊記錄",
+  "location.menuOpenInMap": "在地圖中開啟",
   "tag.aggregation": "標籤聚合",
   "tag.backToList": "返回標籤列表",
   "tag.all": "全部標籤",

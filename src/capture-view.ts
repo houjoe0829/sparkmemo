@@ -277,6 +277,14 @@ export class JournalCaptureView extends ItemView {
   private locationMapBtn!: HTMLButtonElement;
   /** Where the current drill-down was opened from, so Back returns to the right place. */
   private locationDrillSource: 'list' | 'map' = 'list';
+  /** Return context when a location drill-down was opened from a memo's location chip. */
+  private locationReturnState: {
+    tab: 'capture' | 'search' | 'tag';
+    scrollTop: number;
+    selectedTag: string | null;
+    threadKey: string | null;
+    threadReturnState: JournalCaptureView['threadReturnState'];
+  } | null = null;
   /** Zoom & scroll state of the map, remembered across drill-downs. */
   private mapZoom = MAP_MIN_ZOOM;
   private mapScrollLeft: number | null = null;
@@ -1017,6 +1025,7 @@ export class JournalCaptureView extends ItemView {
     if (tab !== 'capture') this.setCardHovered(false);
     // Any navigation other than "into the tag tab" drops the remembered origin.
     if (tab !== 'tag') this.tagReturnTab = null;
+    if (tab !== 'location') this.locationReturnState = null;
     if (prevTab === 'location' && tab !== 'location') this.teardownMap();
 
     this.captureTabBtn.toggleClass('is-active', tab === 'capture');
@@ -3362,21 +3371,26 @@ export class JournalCaptureView extends ItemView {
   /**
    * Renders a location pill next to an already-submitted entry's timestamp
    * — same visual style as the composer's pending-location pill. Clicking
-   * it opens the coordinate in Apple Maps (`maps://`), matching sparkflow's
-   * location-chip behaviour.
+   * it opens a menu offering "View nearby memos" (same place name drill-down)
+   * and "Open in Maps" (`maps://`).
    *
    * If the name is still the "位置" placeholder (reverse geocoding failed
    * at submit time), also shows a "重试" button that re-geocodes and
    * rewrites the note's `[位置](geo:...)` tag in place on success.
    */
   private renderLocationChip(container: HTMLElement, day: DaySection, entry: JournalEntry, location: EntryLocation) {
-    const chip = container.createEl('a', {
+    const chip = container.createEl('button', {
       cls: 'jp-capture-time-pill jp-location-chip',
-      attr: { href: `maps://?ll=${location.latitude},${location.longitude}&q=${encodeURIComponent(location.name)}` },
+      attr: { type: 'button', 'aria-label': location.name },
     });
     const iconEl = chip.createSpan({ cls: 'jp-capture-time-pill-icon' });
     setIcon(iconEl, 'map-pin');
     chip.createSpan({ cls: 'jp-capture-time-pill-text', text: location.name });
+    chip.addEventListener('click', (evt: MouseEvent) => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      this.openLocationChipMenu(evt, chip, location);
+    });
 
     if (location.name !== t('location.placeholder')) return;
 
@@ -3389,6 +3403,50 @@ export class JournalCaptureView extends ItemView {
       evt.stopPropagation();
       void this.retryTimelineLocationName(day, entry, location, retryBtn);
     });
+  }
+
+  private buildMapUrl(location: EntryLocation): string {
+    return `maps://?ll=${location.latitude},${location.longitude}&q=${encodeURIComponent(location.name)}`;
+  }
+
+  private openLocationInMap(location: EntryLocation): void {
+    const url = this.buildMapUrl(location);
+    try {
+      const win = this.containerEl?.ownerDocument?.defaultView ?? window;
+      win.open(url, '_blank');
+    } catch (err) {
+      console.error('[Spark Memo] Failed to open location in maps', err);
+      notice(t('notice.openFailed'));
+    }
+  }
+
+  private openLocationChipMenu(evt: MouseEvent, chip: HTMLElement, location: EntryLocation): Menu {
+    const menu = new Menu();
+    menu.addItem(item =>
+      item
+        .setTitle(t('location.menuViewNearby'))
+        .setIcon('map-pin')
+        .onClick(() => {
+          void this.openLocationAggregation(location.name);
+        }),
+    );
+    menu.addItem(item =>
+      item
+        .setTitle(t('location.menuOpenInMap'))
+        .setIcon('external-link')
+        .onClick(() => {
+          this.openLocationInMap(location);
+        }),
+    );
+    if (evt && typeof evt.clientX === 'number' && typeof evt.clientY === 'number' && (evt.clientX !== 0 || evt.clientY !== 0)) {
+      menu.showAtMouseEvent(evt);
+    } else if (typeof chip.getBoundingClientRect === 'function') {
+      const rect = chip.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom }, chip.ownerDocument);
+    } else {
+      menu.showAtMouseEvent(evt);
+    }
+    return menu;
   }
 
   /**
@@ -5521,6 +5579,61 @@ export class JournalCaptureView extends ItemView {
     this.timelineScrollEl.scrollTop = 0;
   }
 
+  /** Jump from a memo's location chip straight into the matching place-name list. */
+  private async openLocationAggregation(city: string): Promise<void> {
+    if (this.recordingBusy) {
+      notice(t('notice.stopRecordingFirst'));
+      return;
+    }
+    if (this.zenMode) return;
+
+    if (this.currentTab === 'location' && this.activeThreadKey === null) {
+      if (this.locationDrilled && this.selectedLocationCity === city) {
+        if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
+        return;
+      }
+      this.teardownMap();
+      this.locationDrilled = true;
+      this.selectedLocationCity = city;
+      this.locationBackBtn.classList.remove('is-hidden');
+      this.locationViewToggleEl.hide();
+      this.locationTitleEl.setText(city);
+      await this.loadLocationIndex();
+      if (this.currentTab !== 'location' || this.selectedLocationCity !== city || this.activeThreadKey !== null) return;
+      const data = this.locationIndex?.get(city);
+      this.renderEntryList(data?.entries ?? [], city, t('location.cityNotFound', { city }));
+      if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
+      return;
+    }
+
+    const originTab: 'capture' | 'search' | 'tag' =
+      this.currentTab === 'search' || this.currentTab === 'tag' ? this.currentTab : 'capture';
+    const returnState = {
+      tab: originTab,
+      scrollTop: this.timelineScrollEl?.scrollTop ?? 0,
+      selectedTag: originTab === 'tag' ? this.selectedTag : null,
+      threadKey: this.activeThreadKey,
+      threadReturnState: this.threadReturnState,
+    };
+
+    this.switchTab('location');
+    // Set drilled state synchronously so switchTab's async loadLocationIndex().then()
+    // sees locationDrilled === true and skips painting the top-level map underneath.
+    this.locationReturnState = returnState;
+    this.locationDrillSource = 'list';
+    this.locationDrilled = true;
+    this.selectedLocationCity = city;
+    this.locationBackBtn.classList.remove('is-hidden');
+    this.locationViewToggleEl.hide();
+    this.locationTitleEl.setText(city);
+
+    await this.loadLocationIndex();
+    if (this.currentTab !== 'location' || this.selectedLocationCity !== city || this.activeThreadKey !== null) return;
+    const data = this.locationIndex?.get(city);
+    this.renderEntryList(data?.entries ?? [], city, t('location.cityNotFound', { city }));
+    if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
+  }
+
   /** Drill into one map cluster. Titled by count only — the map shows no place names. */
   private selectMapCluster(entries: LocatedEntry[]) {
     if (entries.length === 0) return;
@@ -5577,12 +5690,97 @@ export class JournalCaptureView extends ItemView {
     this.markEndOfTimeline();
   }
 
-  /** Return from a drill-down to whichever top-level view it was opened from. */
+  /** Return from a drill-down to whichever view it was opened from. */
   private backFromLocationDrill() {
     this.locationDrilled = false;
     this.selectedLocationCity = null;
     this.locationBackBtn.classList.add('is-hidden');
     this.locationViewToggleEl.show();
+
+    if (this.locationReturnState) {
+      const state = this.locationReturnState;
+      this.locationReturnState = null;
+      this.locationBarEl?.hide();
+      this.currentTab = state.tab;
+      this.captureTabBtn?.toggleClass('is-active', state.tab === 'capture');
+      this.searchTabBtn?.toggleClass('is-active', state.tab === 'search');
+      this.statsTabBtn?.toggleClass('is-active', false);
+      this.locationTabBtn?.toggleClass('is-active', false);
+      this.tagAggTabBtn?.toggleClass('is-active', state.tab === 'tag');
+
+      if (state.threadKey) {
+        this.openThreadView(state.threadKey);
+        this.threadReturnState = state.threadReturnState;
+        const restoreScroll = () => {
+          if (this.timelineScrollEl && this.activeThreadKey === state.threadKey) {
+            this.timelineScrollEl.scrollTop = state.scrollTop;
+          }
+        };
+        if (this.threadIndex) {
+          restoreScroll();
+        } else {
+          void this.loadThreadIndex().then(restoreScroll);
+        }
+        return;
+      }
+
+      if (state.tab === 'search') {
+        this.capturePaneEl?.show();
+        this.statsPaneEl?.hide();
+        this.inputCardEl?.hide();
+        this.searchBarEl?.show();
+        this.tagAggBarEl?.hide();
+        this.searchActive = true;
+        if (this.searchInputEl) this.searchInputEl.value = this.searchQuery;
+        this.updateSearchActionBtn?.();
+        const done =
+          this.searchQuery.length > 0
+            ? this.runSearch(this.searchQuery)
+            : this.showSearchRewind({ rerollRandom: false });
+        void done.then(() => {
+          if (this.timelineScrollEl && this.currentTab === 'search') {
+            this.timelineScrollEl.scrollTop = state.scrollTop;
+          }
+        });
+        return;
+      }
+
+      if (state.tab === 'tag') {
+        this.capturePaneEl?.show();
+        this.statsPaneEl?.hide();
+        this.inputCardEl?.hide();
+        this.searchBarEl?.hide();
+        this.tagAggBarEl?.show();
+        if (state.selectedTag) {
+          const tag = state.selectedTag;
+          void this.loadTagIndex().then(() => {
+            if (this.currentTab !== 'tag' || this.activeThreadKey !== null) return;
+            this.selectTag(tag);
+            if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = state.scrollTop;
+          });
+        } else {
+          void this.ensureTagIndexAndRenderList().then(() => {
+            if (this.timelineScrollEl && this.currentTab === 'tag') {
+              this.timelineScrollEl.scrollTop = state.scrollTop;
+            }
+          });
+        }
+        return;
+      }
+
+      this.capturePaneEl?.show();
+      this.statsPaneEl?.hide();
+      this.inputCardEl?.show();
+      this.searchBarEl?.hide();
+      this.tagAggBarEl?.hide();
+      void this.fullRebuild().then(() => {
+        if (this.timelineScrollEl && this.currentTab === 'capture') {
+          this.timelineScrollEl.scrollTop = state.scrollTop;
+        }
+      });
+      return;
+    }
+
     if (this.locationDrillSource === 'map') {
       this.renderLocationMap();
     } else {
@@ -5598,6 +5796,7 @@ export class JournalCaptureView extends ItemView {
     this.locationViewMode = mode;
     this.locationDrilled = false;
     this.selectedLocationCity = null;
+    this.locationReturnState = null;
     this.locationBackBtn.classList.add('is-hidden');
     this.locationViewToggleEl.show();
     this.locationListBtn.toggleClass('is-active', mode === 'list');

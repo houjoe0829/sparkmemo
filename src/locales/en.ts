@@ -155,6 +155,8 @@ const en = {
   "location.zoomIn": "Zoom in",
   "location.zoomOut": "Zoom out",
   "location.resetZoom": "Reset zoom",
+  "location.menuViewNearby": "View nearby memos",
+  "location.menuOpenInMap": "Open in Maps",
   "tag.aggregation": "Tags",
   "tag.backToList": "Back to tag list",
   "tag.all": "All tags",
