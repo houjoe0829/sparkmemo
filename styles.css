@@ -349,7 +349,6 @@
 }
 .jp-capture-editor .cm-line.jp-md-list-line {
   padding-inline-start: calc(var(--jp-list-depth, 0) * 1.25em + var(--jp-list-marker-width, 1.35em));
-  text-indent: calc(-1 * var(--jp-list-marker-width, 1.35em));
 }
 .is-mobile .jp-capture-editor .cm-line.jp-md-list-line {
   padding-inline-start: calc(var(--jp-list-depth, 0) * 1.15em + var(--jp-list-marker-width, 1.35em));
@@ -358,8 +357,8 @@
   display: inline-block;
   box-sizing: border-box;
   width: var(--jp-list-marker-width, 1.35em);
+  margin-inline-start: calc(-1 * var(--jp-list-marker-width, 1.35em));
   padding-inline-end: 0.35em;
-  text-indent: 0;
   color: var(--text-muted);
   user-select: none;
   vertical-align: baseline;
@@ -2071,10 +2070,8 @@
   padding: 0;
   margin: 0;
   width: 100vw;
-  height: 100vh;
   height: 100dvh;
   max-width: 100vw;
-  max-height: 100vh;
   max-height: 100dvh;
   top: 0;
   left: 0;
