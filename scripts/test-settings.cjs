@@ -34,18 +34,27 @@ class Element {
     this.selectionEnd = 0;
     this.scrollTop = 0;
     this.scrollHeight = 0;
+    this.offsetTop = 0;
+    this.parentElement = null;
     this.classList = { add: (...names) => this.addClass(...names), remove: (...names) => names.forEach(name => this.classes.delete(name)) };
   }
   get textContent() { return this.ownText + this.children.map(child => child.textContent).join(''); }
   set textContent(value) { this.ownText = value; this.children = []; }
   createEl(tag, opts) {
     const child = new Element(tag, typeof opts === 'string' ? { cls: opts } : opts);
+    child.parentElement = this;
     this.children.push(child);
     return child;
   }
   createDiv(opts) { return this.createEl('div', opts); }
   createSpan(opts) { return this.createEl('span', opts); }
-  appendChild(child) { this.children.push(child); return child; }
+  appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
+  remove() {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    if (idx !== -1) this.parentElement.children.splice(idx, 1);
+    this.parentElement = null;
+  }
   addClass(...names) { names.forEach(name => this.classes.add(name)); }
   removeClass(...names) { names.forEach(name => this.classes.delete(name)); }
   toggleClass(name, enabled) { if (enabled) this.classes.add(name); else this.classes.delete(name); }
@@ -144,8 +153,8 @@ class Menu {
     try { await item.callback(); } finally { this.hideCallback?.(); }
   }
 }
-class TFolder { constructor(path) { this.path = path; } }
-class TFile { constructor(path) { this.path = path; } }
+class TFolder { constructor(path, children = []) { this.path = path; this.children = children; } }
+class TFile { constructor(path) { this.path = path; this.basename = path.split('/').pop().replace(/\.[^.]+$/, ''); } }
 class FuzzySuggestModal {
   constructor() { this.modalEl = new Element(); }
   setPlaceholder(value) { this.placeholder = value; }
@@ -171,6 +180,15 @@ const clipboardWrites = [], openedUrls = [];
 let clipboardError = null, emailOpenError = null;
 const obsidian = {
   Setting, Menu, TFolder, TFile, FuzzySuggestModal, ButtonComponent: Button, normalizePath: path => path,
+  Vault: {
+    recurseChildren(folder, cb) {
+      cb(folder);
+      for (const child of folder.children || []) {
+        if (child instanceof TFolder) obsidian.Vault.recurseChildren(child, cb);
+        else cb(child);
+      }
+    },
+  },
   Platform: { isMacOS: true, isMobile: false, isIosApp: false },
   Scope: class {
     constructor(parent) { this.parent = parent; this.bindings = []; }
@@ -1039,60 +1057,101 @@ test('About includes one approved paragraph without a list between version and l
   }
 });
 
-test('random memo heading shares the search dice glyph without adding another random action', async () => {
+test('rewind headings use history for chronological On this day and dice for single Random Memo without extra actions', async () => {
   const moment = require('moment');
-  for (const locale of ['zh', 'zh-TW', 'en', 'ja']) {
-    setup(); setLanguage(locale);
-    const view = Object.create(JournalCaptureView.prototype);
-    view.searchClearBtn = new Element('button'); view.searchClearBtn.icon = 'x';
-    view.searchClearBtn.setAttr('aria-label', t('search.clearQuery'));
-    view.randomMemoBtn = new Element('button'); view.randomMemoBtn.icon = 'dice';
-    view.randomMemoBtn.setAttr('aria-label', t('search.randomMemo'));
-    view.searchInputEl = { value: '' }; view.updateSearchActionBtn();
-    const day = { date: moment('2024-12-09'), el: new Element(), filePath: 'daily/2024-12-09.md', scope: { register() {} } };
-    const entry = { timestamp: '14:46', text: 'Memo text', lineIndex: 1 };
-    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
-    for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers']) view[method] = () => {};
-    const actions = []; view.currentTab = 'search'; view.switchTab = tab => actions.push(tab);
-    view.renderRandomMemoContent(day, entry); await Promise.resolve();
-    const header = day.el.children[0]; const marker = header.children[0];
-    assert.ok(marker.classes.has('jp-timeline-dot--header')); assert.ok(marker.classes.has('jp-timeline-dot--random'));
-    assert.equal(marker.icon, 'dice'); assert.equal(marker.icon, view.randomMemoBtn.icon);
-    assert.equal(marker.tagName, 'div'); assert.equal(marker.getAttribute('aria-hidden'), 'true');
-    assert.equal(marker.getAttribute('title'), undefined); assert.equal(marker.listeners.click, undefined);
-    assert.equal(day.el.querySelector('.jp-timeline-header-title').textContent, t('search.randomMemoLabel'));
-    const ordinaryDot = day.el.children[1].children[0];
-    assert.ok(ordinaryDot.classes.has('jp-timeline-dot')); assert.ok(!ordinaryDot.classes.has('jp-timeline-dot--random'));
-    assert.equal(ordinaryDot.icon, undefined);
-    const buttons = day.el.querySelectorAll('button'); assert.equal(buttons.length, 1);
-    assert.equal(buttons[0].icon, 'crosshair'); await buttons[0].click();
-    assert.deepEqual(actions, ['capture']); assert.equal(view.currentDate.format('YYYY-MM-DD'), '2024-12-09');
-    view.searchInputEl.value = 'find'; view.updateSearchActionBtn();
-    assert.equal(view.randomMemoBtn.icon, 'dice'); assert.equal(marker.icon, 'dice');
-    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
-    assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
-    assert.equal(view.searchClearBtn.icon, 'x');
-    assert.equal(view.searchClearBtn.getAttribute('aria-label'), t('search.clearQuery'));
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  try {
+    for (const locale of ['zh', 'zh-TW', 'en', 'ja']) {
+      setup(); setLanguage(locale);
+      const view = Object.create(JournalCaptureView.prototype);
+      view.searchClearBtn = new Element('button'); view.searchClearBtn.icon = 'x';
+      view.searchClearBtn.setAttr('aria-label', t('search.clearQuery'));
+      view.randomMemoBtn = new Element('button'); view.randomMemoBtn.icon = 'dice';
+      view.randomMemoBtn.setAttr('aria-label', t('search.randomMemo'));
+      view.searchInputEl = { value: '' }; view.updateSearchActionBtn();
+      view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
+      for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu', 'markObservedToday']) view[method] = () => {};
+      const actions = []; view.currentTab = 'search'; view.switchTab = tab => actions.push(tab);
+
+      const entries = [
+        { timestamp: '21:10', text: 'Evening note', lineIndex: 3 },
+        { timestamp: '08:30', text: 'Morning note', lineIndex: 1 },
+        { timestamp: '08:30', text: 'Second morning note', lineIndex: 2 },
+      ];
+      // On this day: 1 year ago uses dedicated label; 2+ years ago includes year count
+      const oneYearAgo = moment().startOf('day').subtract(1, 'years');
+      const expectedHeader = view.formatDateHeader(oneYearAgo, entries.length);
+      const otdDay = { date: oneYearAgo, el: new Element(), filePath: `daily/${oneYearAgo.format('YYYY-MM-DD')}.md`, scope: { register() {} }, reviewKind: 'on-this-day' };
+      view.renderOnThisDayContent(otdDay, entries); await Promise.resolve();
+      const otdMarker = otdDay.el.children[0].children[0];
+      assert.ok(otdMarker.classes.has('jp-timeline-dot--header')); assert.ok(otdMarker.classes.has('jp-timeline-dot--anniversary'));
+      assert.equal(otdMarker.icon, 'history');
+      assert.equal(otdMarker.tagName, 'div'); assert.equal(otdMarker.getAttribute('aria-hidden'), 'true');
+      assert.equal(otdMarker.getAttribute('title'), undefined); assert.equal(otdMarker.listeners.click, undefined);
+      assert.equal(otdDay.el.querySelector('.jp-timeline-header-title').textContent, t('search.onThisDayLastYear'));
+      assert.equal(otdDay.el.querySelector('.jp-timeline-header-sub').textContent, `${expectedHeader.title} · ${expectedHeader.subtitle}`);
+      assert.deepEqual(otdDay.el.querySelectorAll('.jp-timeline-bubble').map(el => el.textContent), ['Morning note', 'Second morning note', 'Evening note']);
+      const otdOrdinaryDot = otdDay.el.children[1].children[0];
+      assert.ok(otdOrdinaryDot.classes.has('jp-timeline-dot')); assert.ok(!otdOrdinaryDot.classes.has('jp-timeline-dot--anniversary'));
+      assert.equal(otdOrdinaryDot.icon, undefined);
+      const otdButtons = otdDay.el.querySelectorAll('button'); assert.equal(otdButtons.length, 1);
+      assert.equal(otdButtons[0].icon, 'crosshair'); await otdButtons[0].click();
+      assert.equal(view.currentDate.format('YYYY-MM-DD'), oneYearAgo.format('YYYY-MM-DD'));
+
+      const twoYearsAgo = moment().startOf('day').subtract(2, 'years');
+      const otdOlderDay = { date: twoYearsAgo, el: new Element(), filePath: `daily/${twoYearsAgo.format('YYYY-MM-DD')}.md`, scope: { register() {} }, reviewKind: 'on-this-day' };
+      view.renderOnThisDayContent(otdOlderDay, entries); await Promise.resolve();
+      assert.equal(otdOlderDay.el.querySelector('.jp-timeline-header-title').textContent, t('search.onThisDayYearsAgo', { years: '2' }));
+
+      // Random Memo: single entry, no subtitle, timestamp includes date
+      const randomDay = { date: moment('2024-12-09'), el: new Element(), filePath: 'daily/2024-12-09.md', scope: { register() {} }, reviewKind: 'random-memo' };
+      view.renderRandomMemoContent(randomDay, { timestamp: '14:46', text: 'Memo text', lineIndex: 1 }); await Promise.resolve();
+      const randMarker = randomDay.el.children[0].children[0];
+      assert.ok(randMarker.classes.has('jp-timeline-dot--header')); assert.ok(randMarker.classes.has('jp-timeline-dot--random'));
+      assert.equal(randMarker.icon, 'dice'); assert.equal(randMarker.icon, view.randomMemoBtn.icon);
+      assert.equal(randMarker.tagName, 'div'); assert.equal(randMarker.getAttribute('aria-hidden'), 'true');
+      assert.equal(randMarker.getAttribute('title'), undefined); assert.equal(randMarker.listeners.click, undefined);
+      assert.equal(randomDay.el.querySelector('.jp-timeline-header-title').textContent, t('search.randomMemoLabel'));
+      assert.equal(randomDay.el.querySelector('.jp-timeline-header-sub'), null);
+      assert.equal(randomDay.el.querySelector('.jp-timestamp').textContent, '2024/12/9 14:46');
+      assert.deepEqual(randomDay.el.querySelectorAll('.jp-timeline-bubble').map(el => el.textContent), ['Memo text']);
+      const randButtons = randomDay.el.querySelectorAll('button'); assert.equal(randButtons.length, 1);
+      assert.equal(randButtons[0].icon, 'crosshair'); await randButtons[0].click();
+      assert.equal(view.currentDate.format('YYYY-MM-DD'), '2024-12-09');
+
+      assert.deepEqual(actions, ['capture', 'capture']);
+      view.searchInputEl.value = 'find'; view.updateSearchActionBtn();
+      assert.equal(view.randomMemoBtn.icon, 'dice');
+      assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
+      assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
+      assert.equal(view.searchClearBtn.icon, 'x');
+      assert.equal(view.searchClearBtn.getAttribute('aria-label'), t('search.clearQuery'));
+    }
+  } finally {
+    obsidian.moment = stub;
   }
 });
-test('random heading dice keeps the existing header anchor and matches search icon size with mobile-safe SVG sizing', () => {
+test('rewind heading icons keep the existing header anchor and match search icon size with mobile-safe SVG sizing', () => {
   const css = assertionCss(path.join(root, 'styles.css'));
   const rule = selector => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const found = css.match(new RegExp('(?:^|\\n)' + escaped + '\\s*\\{([^}]+)\\}'));
     assert.ok(found, selector); return found[1];
   };
-  const marker = rule('.jp-timeline-dot--random');
-  assert.match(marker, /color:\s*var\(--jp-tl-dot\)/);
-  assert.match(marker, /border:\s*0\s*;/); assert.match(marker, /box-shadow:\s*none\s*;/);
-  assert.ok(!/\b(?:left|top|width|height):/.test(marker)); // Inherit the unchanged header-dot anchor.
-  const svg = rule('.jp-timeline-dot--random svg');
   const search = rule('.jp-search-bar-random-btn svg');
-  for (const property of ['width', 'height']) {
-    const pattern = new RegExp('(?:^|\\n)\\s*' + property + ':\\s*([^;]+);');
-    assert.equal(svg.match(pattern)[1], search.match(pattern)[1]);
+  for (const cls of ['.jp-timeline-dot--random', '.jp-timeline-dot--anniversary']) {
+    const marker = rule(cls);
+    assert.match(marker, /color:\s*var\(--jp-tl-dot\)/);
+    assert.match(marker, /border:\s*0\s*;/); assert.match(marker, /box-shadow:\s*none\s*;/);
+    assert.ok(!/\b(?:left|top|width|height):/.test(marker)); // Inherit the unchanged header-dot anchor.
+    const svg = rule(`${cls} svg`);
+    for (const property of ['width', 'height']) {
+      const pattern = new RegExp('(?:^|\\n)\\s*' + property + ':\\s*([^;]+);');
+      assert.equal(svg.match(pattern)[1], search.match(pattern)[1]);
+    }
+    assert.match(svg, /flex:\s*0 0 auto\s*;/);
   }
-  assert.match(svg, /flex:\s*0 0 auto\s*;/);
 });
 
 test('language setting uses only the approved one-sentence scope description', () => {
@@ -1712,7 +1771,7 @@ test('every random prompt is translated in all four languages and preserves the 
         }
       }
     }
-    setLanguage('zh'); assert.equal(t(inputKeys[4]), '刚刚发生了什么？'); assert.equal(t('search.randomMemoLabel'), '随机 Memo');
+    setLanguage('zh'); assert.equal(t(inputKeys[4]), '刚刚发生了什么？'); assert.equal(t('search.onThisDayLastYear'), '去年的今天'); assert.equal(t('search.onThisDayYearsAgo', { years: '3' }), '3 年前的今天'); assert.equal(t('search.randomMemoLabel'), '随机 Memo');
     setLanguage('zh-TW'); assert.equal(t(inputKeys[4]), '剛剛發生了什麼？');
     setLanguage('ja'); assert.equal(t(inputKeys[4]), '今、何がありましたか？');
     setLanguage('en'); assert.equal(t(inputKeys[4]), 'What just happened?');
@@ -2162,12 +2221,125 @@ test('attachment callbacks stay synchronous and report rejected operations witho
   assert.ok(notices.at(-1).includes('test attachment failure'));
 });
 
-test('clearing search via button, Escape, or backspace restores the previous random memo without rerolling', async () => {
+function setupDailyNotesMock(files, momentFn) {
+  const dailyPlugin = { enabled: true, instance: { options: { folder: 'Daily', format: 'YYYY-MM-DD' } } };
+  const dailyFolder = new TFolder('Daily', files);
+  runtimeWindow.app.internalPlugins = {
+    plugins: { 'daily-notes': dailyPlugin },
+    getPluginById: id => (id === 'daily-notes' ? dailyPlugin : null),
+  };
+  runtimeWindow.app.vault = {
+    getAbstractFileByPath: p => (p === 'Daily' ? dailyFolder : files.find(f => f.path === p) || null),
+  };
+  runtimeWindow.moment = momentFn;
+}
+
+test('showSearchRewind stacks On this day newest-first above single Random Memo, excludes duplicates, and hides On this day when empty', async () => {
   const moment = require('moment');
   const stub = obsidian.moment;
   obsidian.moment = moment;
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  const originalVault = runtimeWindow.app.vault;
+  const originalWindowMoment = runtimeWindow.moment;
+  const originalRandom = runtimeMath.random;
   try {
     setup();
+    const today = moment().startOf('day');
+    const makeDay = (yearsAgo, daysAgo) => today.clone().subtract(yearsAgo, 'years').subtract(daysAgo, 'days');
+    const f2025 = new TFile(`Daily/${makeDay(1, 0).format('YYYY-MM-DD')}.md`);
+    const f2023 = new TFile(`Daily/${makeDay(3, 0).format('YYYY-MM-DD')}.md`);
+    const fEmptyOtd = new TFile(`Daily/${makeDay(2, 0).format('YYYY-MM-DD')}.md`);
+    const fOldRandom = new TFile(`Daily/${makeDay(0, 12).format('YYYY-MM-DD')}.md`);
+    const contents = new Map([
+      [f2025.path, '## Memo\n- 20:00 2025 night\n- 09:00 2025 morning\n'],
+      [f2023.path, '## Memo\n- 11:00 2023 note\n'],
+      [fEmptyOtd.path, '## Notes\nnot a memo\n'],
+      [fOldRandom.path, '## Memo\n- 15:30 random afternoon\n- 08:15 random morning\n'],
+    ]);
+    const files = [f2025, f2023, fEmptyOtd, fOldRandom];
+    setupDailyNotesMock(files, moment);
+    runtimeMath.random = () => 0;
+
+    const view = Object.create(JournalCaptureView.prototype);
+    view.buildTabBar(new Element());
+    view.timelineEl = new Element();
+    view.timelineScrollEl = new Element();
+    view.days = [];
+    view.currentTab = 'search';
+    view.searchActive = true;
+    view.searchComposing = false;
+    view.searchVersion = 0;
+    view.searchQuery = '';
+    view.searchFileQueue = [];
+    view.searchCursor = 0;
+    view.showingSearchRewind = false;
+    view.lastRandomMemo = null;
+    view.recentRandomDayPaths = [];
+    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => files.find(f => f.path === p) || null,
+        cachedRead: async f => contents.get(f.path),
+      },
+    };
+    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
+    for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu']) view[method] = () => {};
+
+    await view.showSearchRewind({ rerollRandom: true });
+    assert.equal(view.showingSearchRewind, true);
+    assert.equal(view.days.length, 3);
+    assert.deepEqual(plain(view.days.map(d => [d.reviewKind, d.filePath])), [
+      ['on-this-day', f2025.path],
+      ['on-this-day', f2023.path],
+      ['random-memo', fOldRandom.path],
+    ]);
+    // On this day shows the full day chronologically with relative year titles; Random Memo shows only 1 entry
+    assert.equal(view.days[0].el.querySelector('.jp-timeline-header-title').textContent, t('search.onThisDayLastYear'));
+    assert.equal(view.days[1].el.querySelector('.jp-timeline-header-title').textContent, t('search.onThisDayYearsAgo', { years: '3' }));
+    assert.deepEqual(view.days[0].el.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent), ['2025 morning', '2025 night']);
+    assert.equal(view.days[2].el.querySelectorAll('.jp-timeline-bubble').length, 1);
+    assert.equal(view.days[2].el.querySelector('.jp-timeline-header-sub'), null);
+    assert.equal(view.lastRandomMemo.filePath, fOldRandom.path);
+    assert.equal(view.lastRandomMemo.entry.text, 'random afternoon');
+
+    // When no On this day entries exist, only the single random-memo section is shown
+    contents.set(f2025.path, '');
+    contents.set(f2023.path, '');
+    await view.showSearchRewind({ rerollRandom: true });
+    assert.equal(view.days.length, 1);
+    assert.equal(view.days[0].reviewKind, 'random-memo');
+    assert.equal(view.days[0].filePath, fOldRandom.path);
+    assert.equal(view.days[0].el.querySelectorAll('.jp-timeline-bubble').length, 1);
+    assert.equal(view.lastRandomMemo.entry.text, 'random morning');
+  } finally {
+    obsidian.moment = stub;
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+    runtimeWindow.app.vault = originalVault;
+    runtimeWindow.moment = originalWindowMoment;
+    runtimeMath.random = originalRandom;
+  }
+});
+
+test('clearing search via button, Escape, or backspace restores the cached random memo without rerolling', async () => {
+  const moment = require('moment');
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  const originalVault = runtimeWindow.app.vault;
+  const originalWindowMoment = runtimeWindow.moment;
+  try {
+    setup();
+    const today = moment().startOf('day');
+    const oldDate = today.clone().subtract(10, 'days');
+    const cachedFile = new TFile(`Daily/${oldDate.format('YYYY-MM-DD')}.md`);
+    const otherFile = new TFile(`Daily/${today.clone().subtract(20, 'days').format('YYYY-MM-DD')}.md`);
+    const files = [cachedFile, otherFile];
+    const contents = new Map([
+      [cachedFile.path, '## Memo\n- 14:46 Previous random memo\n- 16:00 Another memo same day\n'],
+      [otherFile.path, '## Memo\n- 09:00 Other day\n'],
+    ]);
+    setupDailyNotesMock(files, moment);
+
     const view = Object.create(JournalCaptureView.prototype);
     const root = new Element();
     view.buildTabBar(root);
@@ -2182,53 +2354,39 @@ test('clearing search via button, Escape, or backspace restores the previous ran
     view.searchQuery = '';
     view.searchFileQueue = [];
     view.searchCursor = 0;
-    view.showingRandomMemo = false;
+    view.showingSearchRewind = false;
+    view.lastRandomMemo = {
+      filePath: cachedFile.path,
+      date: oldDate,
+      entry: { timestamp: '14:46', text: 'Previous random memo', lineIndex: 1 },
+    };
+    view.recentRandomDayPaths = [cachedFile.path];
     view.plugin = { settings: { ...DEFAULT_SETTINGS } };
-    const cachedFile = new TFile('Daily/2024-12-09.md');
-    let fileContent = '## Memo\n- 14:46 Previous random memo\n';
     view.app = {
       vault: {
-        getAbstractFileByPath: p => (p === cachedFile.path ? cachedFile : null),
-        cachedRead: async f => { assert.equal(f, cachedFile); return fileContent; },
+        getAbstractFileByPath: p => files.find(f => f.path === p) || null,
+        cachedRead: async f => contents.get(f.path),
       },
     };
-    const rendered = [];
-    view.renderRandomMemoContent = (day, entry) => { rendered.push({ path: day.filePath, entry }); };
-    let rerolls = 0;
-    view.showRandomMemo = async () => {
-      rerolls++;
-      view.searchQuery = '';
-      view.searchInputEl.value = '';
-      view.updateSearchActionBtn();
-      view.lastRandomMemo = {
-        filePath: cachedFile.path,
-        date: moment('2024-12-09'),
-        entry: { timestamp: '14:46', text: 'Previous random memo', lineIndex: 1 },
-      };
-      view.renderRandomMemoDay(moment('2024-12-09'), cachedFile.path, view.lastRandomMemo.entry);
-    };
-
-    await view.showRandomMemo();
-    assert.equal(rerolls, 1);
-    assert.equal(rendered.length, 1);
-    assert.equal(view.showingRandomMemo, true);
+    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
+    for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu']) view[method] = () => {};
 
     // Clear via button after typing a query
     view.searchInputEl.value = 'query';
     (view.searchInputEl.listeners.input || []).forEach(fn => fn({}));
-    assert.equal(view.showingRandomMemo, false);
+    assert.equal(view.showingSearchRewind, false);
     assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
     assert.equal(view.randomMemoBtn.icon, 'dice');
     assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
 
     await view.searchClearBtn.click();
-    await Promise.resolve(); await Promise.resolve();
-    assert.equal(rerolls, 1);
-    assert.equal(rendered.length, 2);
-    assert.equal(rendered.at(-1).entry.text, 'Previous random memo');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(view.lastRandomMemo.filePath, cachedFile.path);
+    assert.equal(view.lastRandomMemo.entry.text, 'Previous random memo');
+    assert.deepEqual(view.days[0].el.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent), ['Previous random memo']);
     assert.ok(view.searchClearBtn.classes.has('is-hidden'));
     assert.equal(view.randomMemoBtn.icon, 'dice');
-    assert.equal(view.showingRandomMemo, true);
+    assert.equal(view.showingSearchRewind, true);
     assert.equal(view.timelineScrollEl.scrollTop, 0);
 
     // Clear via Escape key
@@ -2237,35 +2395,46 @@ test('clearing search via button, Escape, or backspace restores the previous ran
     const esc = view.searchInputEl.key('Escape');
     assert.equal(esc.prevented, true);
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.equal(rerolls, 1);
-    assert.equal(rendered.length, 3);
+    assert.equal(view.lastRandomMemo.filePath, cachedFile.path);
+    assert.equal(view.lastRandomMemo.entry.text, 'Previous random memo');
     assert.equal(view.searchInputEl.value, '');
     assert.ok(view.searchClearBtn.classes.has('is-hidden'));
 
     // Clear via manual backspace input
     view.searchInputEl.value = 'typed';
     (view.searchInputEl.listeners.input || []).forEach(fn => fn({}));
-    assert.equal(view.showingRandomMemo, false);
+    assert.equal(view.showingSearchRewind, false);
     view.searchInputEl.value = '';
     (view.searchInputEl.listeners.input || []).forEach(fn => fn({}));
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.equal(rerolls, 1);
-    assert.equal(rendered.length, 4);
+    assert.equal(view.lastRandomMemo.filePath, cachedFile.path);
+    assert.equal(view.lastRandomMemo.entry.text, 'Previous random memo');
     assert.ok(view.searchClearBtn.classes.has('is-hidden'));
   } finally {
     obsidian.moment = stub;
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+    runtimeWindow.app.vault = originalVault;
+    runtimeWindow.moment = originalWindowMoment;
   }
 });
 
-test('clearing search rolls a new random memo when no cached random memo exists or the entry was deleted', async () => {
+test('clearing search rerolls random memo when cached entry is deleted or missing', async () => {
   const moment = require('moment');
   const stub = obsidian.moment;
   obsidian.moment = moment;
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  const originalVault = runtimeWindow.app.vault;
+  const originalWindowMoment = runtimeWindow.moment;
   try {
     setup();
+    const today = moment().startOf('day');
+    const deletedDate = today.clone().subtract(10, 'days');
+    const fallbackFile = new TFile(`Daily/${today.clone().subtract(20, 'days').format('YYYY-MM-DD')}.md`);
+    const files = [fallbackFile];
+    setupDailyNotesMock(files, moment);
+
     const view = Object.create(JournalCaptureView.prototype);
-    const root = new Element();
-    view.buildTabBar(root);
+    view.buildTabBar(new Element());
     view.timelineEl = new Element();
     view.timelineScrollEl = new Element();
     view.days = [];
@@ -2276,44 +2445,128 @@ test('clearing search rolls a new random memo when no cached random memo exists 
     view.searchQuery = 'find';
     view.searchFileQueue = [];
     view.searchCursor = 0;
-    view.showingRandomMemo = false;
-    view.lastRandomMemo = null;
-    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
-    const cachedFile = new TFile('Daily/2024-12-09.md');
-    let fileContent = '## Memo\n- 14:46 Still here\n';
-    view.app = {
-      vault: {
-        getAbstractFileByPath: p => (p === cachedFile.path ? cachedFile : null),
-        cachedRead: async () => fileContent,
-      },
-    };
-    let rerolls = 0;
-    view.showRandomMemo = async () => { rerolls++; };
-
-    // No cached random memo -> falls back to rolling a new one
-    view.searchInputEl.value = 'find';
-    await view.searchClearBtn.click();
-    await Promise.resolve();
-    assert.equal(rerolls, 1);
-
-    // Cached entry deleted from note -> falls back to rolling a new one
+    view.showingSearchRewind = false;
     view.lastRandomMemo = {
-      filePath: cachedFile.path,
-      date: moment('2024-12-09'),
+      filePath: `Daily/${deletedDate.format('YYYY-MM-DD')}.md`,
+      date: deletedDate,
       entry: { timestamp: '14:46', text: 'Deleted entry', lineIndex: 1 },
     };
-    fileContent = '## Memo\n- 15:00 Different entry\n';
+    view.recentRandomDayPaths = [];
+    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => files.find(f => f.path === p) || null,
+        cachedRead: async () => '## Memo\n- 15:00 Still here\n',
+      },
+    };
+    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
+    for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu']) view[method] = () => {};
+
     view.searchInputEl.value = 'find';
     await view.searchClearBtn.click();
-    await Promise.resolve(); await Promise.resolve();
-    assert.equal(rerolls, 2);
-    assert.equal(view.lastRandomMemo, null);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(view.lastRandomMemo.filePath, fallbackFile.path);
+    assert.equal(view.lastRandomMemo.entry.text, 'Still here');
+    assert.equal(view.days[0].filePath, fallbackFile.path);
   } finally {
     obsidian.moment = stub;
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+    runtimeWindow.app.vault = originalVault;
+    runtimeWindow.moment = originalWindowMoment;
   }
 });
 
-test('clicking dice button while a search query is active clears the query and rolls a new random memo', async () => {
+test('clicking dice in rewind view replaces only Random Memo, preserves On this day, and scrolls into view', async () => {
+  const moment = require('moment');
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  const originalVault = runtimeWindow.app.vault;
+  const originalWindowMoment = runtimeWindow.moment;
+  try {
+    setup();
+    const today = moment().startOf('day');
+    const otdFile = new TFile(`Daily/${today.clone().subtract(1, 'years').format('YYYY-MM-DD')}.md`);
+    const dayA = new TFile(`Daily/${today.clone().subtract(10, 'days').format('YYYY-MM-DD')}.md`);
+    const dayB = new TFile(`Daily/${today.clone().subtract(20, 'days').format('YYYY-MM-DD')}.md`);
+    const files = [otdFile, dayA, dayB];
+    const contents = new Map([
+      [otdFile.path, '## Memo\n- 10:00 otd\n'],
+      [dayA.path, '## Memo\n- 10:00 day A\n'],
+      [dayB.path, '## Memo\n- 10:00 day B\n'],
+    ]);
+    setupDailyNotesMock(files, moment);
+
+    const view = Object.create(JournalCaptureView.prototype);
+    view.buildTabBar(new Element());
+    view.timelineEl = new Element();
+    view.timelineScrollEl = new Element();
+    view.days = [];
+    view.currentTab = 'search';
+    view.searchActive = true;
+    view.searchComposing = false;
+    view.searchVersion = 0;
+    view.searchQuery = '';
+    view.searchFileQueue = [];
+    view.searchCursor = 0;
+    view.showingSearchRewind = false;
+    view.lastRandomMemo = null;
+    view.recentRandomDayPaths = [];
+    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => files.find(f => f.path === p) || null,
+        cachedRead: async f => contents.get(f.path),
+      },
+    };
+    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
+    for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu']) view[method] = () => {};
+
+    await view.showSearchRewind({ rerollRandom: true });
+    const otdDayRef = view.days[0];
+    const otdElRef = otdDayRef.el;
+    const firstRandomPath = view.lastRandomMemo.filePath;
+    const secondRandomPath = firstRandomPath === dayA.path ? dayB.path : dayA.path;
+
+    const origAppend = view.timelineEl.appendChild.bind(view.timelineEl);
+    view.timelineEl.appendChild = child => { child.offsetTop = 240; return origAppend(child); };
+
+    await view.randomMemoBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(view.days.length, 2);
+    assert.equal(view.days[0], otdDayRef);
+    assert.equal(view.days[0].el, otdElRef);
+    assert.equal(view.days[1].reviewKind, 'random-memo');
+    assert.equal(view.lastRandomMemo.filePath, secondRandomPath);
+    assert.equal(view.timelineScrollEl.scrollTop, 240);
+
+    // Refreshing the On this day section preserves its review header and chronological order
+    contents.set(otdFile.path, '## Memo\n- 19:00 updated night\n- 07:00 updated morning\n');
+    await view.refreshDay(view.days[0]);
+    assert.equal(view.days[0].el.querySelector('.jp-timeline-header-title').textContent, t('search.onThisDayLastYear'));
+    assert.deepEqual(view.days[0].el.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent), ['updated morning', 'updated night']);
+
+    // Refreshing Random Memo keeps it single-entry while intact, then rerolls when that entry is deleted
+    contents.set(secondRandomPath, '## Memo\n- 10:00 ' + (secondRandomPath === dayA.path ? 'day A' : 'day B') + '\n- 18:00 added later\n');
+    await view.refreshDay(view.days[1]);
+    assert.equal(view.days[1].el.querySelectorAll('.jp-timeline-bubble').length, 1);
+    assert.equal(view.lastRandomMemo.filePath, secondRandomPath);
+
+    contents.set(secondRandomPath, '## Memo\n- 18:00 added later\n');
+    await view.refreshDay(view.days[1]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(view.days.length, 2);
+    assert.equal(view.days[1].reviewKind, 'random-memo');
+    assert.equal(view.lastRandomMemo.filePath, firstRandomPath);
+  } finally {
+    obsidian.moment = stub;
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+    runtimeWindow.app.vault = originalVault;
+    runtimeWindow.moment = originalWindowMoment;
+  }
+});
+
+test('clicking dice button while a search query is active clears the query and reloads rewind without hitting Daily Notes plugin', async () => {
   setup();
   const view = Object.create(JournalCaptureView.prototype);
   const root = new Element();
@@ -2323,13 +2576,13 @@ test('clicking dice button while a search query is active clears the query and r
   view.days = [];
   view.currentTab = 'search';
   view.searchActive = true;
+  view.showingSearchRewind = false;
   view.searchVersion = 0;
   view.searchQuery = 'hello';
   view.searchInputEl.value = 'hello';
   view.updateSearchActionBtn();
   assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
 
-  // Clicking dice clears input and calls showRandomMemo without hitting Daily Notes plugin
   view.plugin = { settings: { ...DEFAULT_SETTINGS } };
   view.app = { internalPlugins: { plugins: {} } };
   const originalInternalPlugins = runtimeWindow.app.internalPlugins;
@@ -2340,6 +2593,7 @@ test('clicking dice button while a search query is active clears the query and r
     assert.equal(view.searchQuery, '');
     assert.ok(view.searchClearBtn.classes.has('is-hidden'));
     assert.equal(view.randomMemoBtn.icon, 'dice');
+    assert.equal(view.showingSearchRewind, false);
   } finally {
     runtimeWindow.app.internalPlugins = originalInternalPlugins;
   }

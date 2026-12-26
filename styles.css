@@ -1536,6 +1536,26 @@
   min-width: 14px;
   min-height: 14px;
 }
+/* On-this-day heading uses the history glyph with the same anchor and sizing. */
+.jp-timeline-dot--anniversary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--jp-tl-dot);
+  background: var(--background-primary);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.jp-timeline-dot--anniversary svg {
+  flex: 0 0 auto;
+}
+.jp-timeline-dot--anniversary.jp-timeline-dot--anniversary.jp-timeline-dot--anniversary svg {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+}
 .jp-timeline-header-card {
   padding: 0 0 4px 2px;
   display: flex;
