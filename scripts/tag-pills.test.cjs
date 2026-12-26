@@ -404,8 +404,14 @@ test('enhanceTagPills wraps rendered a.tag anchors, keeps href, avoids title, sk
   pre.appendChild(code);
   root.appendChild(pre);
 
-  enhanceTagPills(root);
-  enhanceTagPills(root);
+  const previousCreateSpan = global.createSpan;
+  global.createSpan = () => doc.createElement('span');
+  try {
+    enhanceTagPills(root);
+    enhanceTagPills(root);
+  } finally {
+    global.createSpan = previousCreateSpan;
+  }
 
   assert.equal(tag.classList.contains('jp-tag-pill'), true);
   assert.equal(tag.classList.contains('jp-tag-pill--card'), true);

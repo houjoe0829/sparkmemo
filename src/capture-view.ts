@@ -5151,7 +5151,7 @@ export class JournalCaptureView extends ItemView {
    */
   private async loadLocationIndex(): Promise<void> {
     if (this.locationIndex) return;
-    if (this.locationLoadPromise) return this.locationLoadPromise;
+    if (this.locationLoadPromise !== null) return this.locationLoadPromise;
     this.locationLoading = true;
     this.renderTopLevelMessage(t('location.scanning'));
 

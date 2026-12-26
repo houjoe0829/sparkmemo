@@ -328,8 +328,14 @@ test('enhanceNoteReferencePills wraps internal links, compacts paths, keeps alia
   pre.appendChild(code);
   root.appendChild(pre);
 
-  enhanceNoteReferencePills(root);
-  enhanceNoteReferencePills(root);
+  const previousCreateSpan = global.createSpan;
+  global.createSpan = () => doc.createElement('span');
+  try {
+    enhanceNoteReferencePills(root);
+    enhanceNoteReferencePills(root);
+  } finally {
+    global.createSpan = previousCreateSpan;
+  }
 
   assert.equal(plainLink.classList.contains('jp-note-ref-pill'), true);
   assert.equal(plainLink.classList.contains('jp-note-ref-pill--card'), true);

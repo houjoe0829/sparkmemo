@@ -252,14 +252,17 @@ test('setupDateRolloverWatcher registers lifecycle events and cleans timer on cl
     assert.equal(scheduled.length, 2);
 
     // Cleanup on close cancels active timer and ignores any stray callbacks
+    view.cardHoverReconcileTimer = null;
     view.closeRecordingFn = null;
     view.capturePlaceholder = null;
     view.zenBackdrop = null;
     view.zenRefreshTimer = null;
     view.teardownMap = () => {};
+    view.rerenderTimer = null;
     view.statsRefreshTimer = null;
     view.tagIndexRefreshTimer = null;
     view.searchDebounceTimer = null;
+    view.conflictScanTimer = null;
     view.teardownMobileToolbarAutoHide = () => {};
     view.disposeDays = () => {};
     view.containerEl = { children: [{}, new Element()] };

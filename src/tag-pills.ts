@@ -238,14 +238,13 @@ class TagPillWidget extends WidgetType {
     return this.raw === other.raw && this.selected === other.selected;
   }
 
-  toDOM(view: EditorView): HTMLElement {
-    const doc = view.dom.ownerDocument;
-    const pill = doc.createElement('span');
+  toDOM(): HTMLElement {
+    const pill = createSpan();
     pill.className = `jp-tag-pill jp-tag-pill--composer${this.selected ? ' jp-tag-pill--selected' : ''}`;
     pill.setAttribute('contenteditable', 'false');
     pill.setAttribute('aria-label', this.raw);
 
-    const label = doc.createElement('span');
+    const label = createSpan();
     label.className = 'jp-tag-pill-label';
     label.textContent = this.raw;
 
@@ -479,8 +478,7 @@ export function enhanceTagPills(container: HTMLElement): void {
     if (a.closest('pre, code')) continue;
     if (!(a.textContent ?? '').trim()) continue;
 
-    const doc = a.ownerDocument;
-    const label = doc.createElement('span');
+    const label = createSpan();
     label.className = 'jp-tag-pill-label';
     while (a.firstChild) label.appendChild(a.firstChild);
     a.appendChild(label);

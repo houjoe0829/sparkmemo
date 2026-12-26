@@ -237,21 +237,20 @@ class NoteReferenceWidget extends WidgetType {
     );
   }
 
-  toDOM(view: EditorView): HTMLElement {
-    const doc = view.dom.ownerDocument;
-    const pill = doc.createElement('span');
+  toDOM(): HTMLElement {
+    const pill = createSpan();
     pill.className = `jp-note-ref-pill jp-note-ref-pill--composer${this.selected ? ' jp-note-ref-pill--selected' : ''}`;
     pill.setAttribute('contenteditable', 'false');
     pill.setAttribute('aria-label', this.ariaLabel);
 
-    const icon = doc.createElement('span');
+    const icon = createSpan();
     icon.className = 'jp-note-ref-pill-icon';
     icon.setAttribute('aria-hidden', 'true');
     if (typeof setIcon === 'function') {
       setIcon(icon, NOTE_REF_PILL_ICON);
     }
 
-    const label = doc.createElement('span');
+    const label = createSpan();
     label.className = 'jp-note-ref-pill-label';
     label.textContent = this.label;
 
@@ -400,18 +399,17 @@ export function enhanceNoteReferencePills(container: HTMLElement): void {
     if (a.closest('pre, code')) continue;
     if (a.querySelector('img, audio, video')) continue;
 
-    const doc = a.ownerDocument;
     const href = (a.getAttribute('data-href') ?? a.getAttribute('href') ?? '').trim();
     const rawText = (a.textContent ?? '').trim();
 
-    const icon = doc.createElement('span');
+    const icon = createSpan();
     icon.className = 'jp-note-ref-pill-icon';
     icon.setAttribute('aria-hidden', 'true');
     if (typeof setIcon === 'function') {
       setIcon(icon, NOTE_REF_PILL_ICON);
     }
 
-    const label = doc.createElement('span');
+    const label = createSpan();
     label.className = 'jp-note-ref-pill-label';
 
     const shouldCompact = a.childElementCount === 0
