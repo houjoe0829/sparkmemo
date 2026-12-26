@@ -80,7 +80,13 @@ class Element {
     }
     return true;
   }
-  click() { return Promise.all((this.listeners.click || []).map(fn => fn({}))); }
+  click() { return Promise.all((this.listeners.click || []).map(fn => fn({ stopPropagation() {}, preventDefault() {} }))); }
+  matches(selector) {
+    return selector.split(',').some(part => {
+      const cls = part.trim().match(/^\.([\w-]+)$/)?.[1];
+      return cls ? this.classes.has(cls) : false;
+    });
+  }
   key(key) {
     const event = { key, prevented: false, preventDefault() { this.prevented = true; } };
     (this.listeners.keydown || []).forEach(fn => fn(event));
@@ -140,13 +146,16 @@ class Menu {
   addItem(fn) {
     const item = {
       setTitle(title) { this.title = title; return this; },
+      setIcon(icon) { this.icon = icon; return this; },
       setChecked(checked) { this.checked = checked; return this; },
       onClick(callback) { this.callback = callback; return this; },
     };
     fn(item); this.items.push(item); return this;
   }
+  addSeparator() { return this; }
   onHide(fn) { this.hideCallback = fn; }
   showAtPosition(position, doc) { this.position = position; this.document = doc; }
+  showAtMouseEvent(evt) { this.mouseEvent = evt; }
   async choose(title) {
     const item = this.items.find(item => item.title === title);
     assert.ok(item, `Missing menu option: ${title}`);
@@ -933,7 +942,7 @@ test('all toolbar tabs, tag/location controls and search actions keep accessible
     const view = Object.create(JournalCaptureView.prototype);
     const root = new Element(); view.buildTabBar(root);
     const buttons = root.querySelectorAll('button');
-    assert.equal(buttons.length, 12);
+    assert.equal(buttons.length, 13);
     for (const button of buttons) {
       assert.ok(button.getAttribute('aria-label'), button.textContent);
       assert.equal(button.getAttribute('title'), undefined);
@@ -1209,7 +1218,7 @@ function composer({ mac = true, mobile = false, ios = false, language = 'en' } =
   obsidian.moment = previousMoment;
   view.app = { scope: { sentinel: 'host-scope' }, metadataCache: { on() {} }, vault: { on() {} } };
   view.registerEvent = () => {}; view.registerDomEvent = () => {};
-  for (const name of ['renderCaptureTimePill', 'renderLocationPill', 'renderMetadataHintPill', 'renderEditingPill', 'renderAttachmentList', 'autoResizeTextarea']) view[name] = () => {};
+  for (const name of ['renderCaptureTimePill', 'renderLocationPill', 'renderMetadataHintPill', 'renderEditingPill', 'renderFollowUpPill', 'renderAttachmentList', 'autoResizeTextarea']) view[name] = () => {};
   const root = new Element();
   view.containerEl = new Element(); view.containerEl.createDiv(); view.containerEl.children.push(root);
   view.buildInputCard(root);
@@ -2558,6 +2567,237 @@ test('clicking dice in rewind view replaces only Random Memo, preserves On this 
     assert.equal(view.days.length, 2);
     assert.equal(view.days[1].reviewKind, 'random-memo');
     assert.equal(view.lastRandomMemo.filePath, firstRandomPath);
+  } finally {
+    obsidian.moment = stub;
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+    runtimeWindow.app.vault = originalVault;
+    runtimeWindow.moment = originalWindowMoment;
+  }
+});
+
+test('follow-up menu, pill cancellation, flattening, submit block ID write, and edit metadata preservation work end-to-end', async () => {
+  const moment = require('moment');
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  const originalVault = runtimeWindow.app.vault;
+  const originalWindowMoment = runtimeWindow.moment;
+  try {
+    setup({ language: 'zh' });
+    const rootFile = new TFile('Daily/2026-03-01.md');
+    const followFile = new TFile('Daily/2026-06-15.md');
+    const files = [rootFile, followFile];
+    const contents = new Map([
+      [rootFile.path, '## Memo\n- 09:00 Initial idea\n'],
+      [followFile.path, '## Memo\n- 14:20 Existing follow-up [[2026-03-01#^sm-root01|↩]]\n'],
+    ]);
+    setupDailyNotesMock(files, moment);
+
+    const view = Object.create(JournalCaptureView.prototype);
+    const root = new Element();
+    view.buildTabBar(root);
+    view.topPillRowEl = new Element();
+    view.followUpPillEl = view.topPillRowEl.createDiv({ cls: 'jp-capture-time-pill jp-followup-pill jp-location-pill--hidden' });
+    view.editingPillEl = view.topPillRowEl.createDiv({ cls: 'jp-capture-time-pill jp-location-pill--hidden' });
+    view.captureTimePillEl = view.topPillRowEl.createDiv({ cls: 'jp-capture-time-pill jp-location-pill--hidden' });
+    view.locationPillEl = view.topPillRowEl.createDiv({ cls: 'jp-capture-time-pill jp-location-pill--hidden' });
+    view.metadataHintPillEl = view.topPillRowEl.createDiv({ cls: 'jp-capture-time-pill jp-location-pill--hidden' });
+    view.textareaEl = new Element('textarea');
+    view.submitBtn = new Element('button');
+    view.timelineEl = new Element();
+    view.timelineScrollEl = new Element();
+    view.capturePaneEl = new Element();
+    view.statsPaneEl = new Element();
+    view.inputCardEl = new Element();
+    view.days = [];
+    view.mountedEntryHeads = new Set();
+    view.currentTab = 'capture';
+    view.activeThreadKey = null;
+    view.editingEntry = null;
+    view.pendingFollowUp = null;
+    view.pendingImages = [];
+    view.pendingAudio = [];
+    view.pendingFiles = [];
+    view.pendingCaptureOverride = null;
+    view.pendingLocation = null;
+    view.pendingMetadataHint = null;
+    view.lastAppliedMetadata = null;
+    view.existingEditAttachmentPaths = new Set();
+    view.isSubmitting = false;
+    view.recordingBusy = false;
+    view.inputComposing = false;
+    view.zenMode = false;
+    view.threadIndex = null;
+    view.threadLoadPromise = null;
+    for (const method of [
+      'refreshSubmitState', 'autoResizeTextarea', 'renderAttachmentList',
+      'renderCaptureTimePill', 'renderLocationPill', 'renderMetadataHintPill',
+      'renderEditingPill', 'focusComposer', 'focusZenComposer',
+      'rememberUsedTags', 'clearSavedDraft', 'markObservedToday',
+      'scheduleThreadIndexRefresh',
+    ]) view[method] = () => {};
+    view.confirmDiscardIfDirty = async () => true;
+    view.getComposerSnapshot = () => '';
+    view.composerHandle = { scrollToEnd() {} };
+    view.timelineScrollEl.scrollTo = () => {};
+    view.fullRebuild = async () => {};
+    const writtenPayloads = [];
+    view.plugin = {
+      settings: { ...DEFAULT_SETTINGS },
+      writeJournalEntry: async payload => { writtenPayloads.push(payload); return true; },
+    };
+    const modifiedFiles = new Map();
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => files.find(f => f.path === p) || null,
+        read: async f => contents.get(f.path),
+        cachedRead: async f => contents.get(f.path),
+        modify: async (f, next) => { contents.set(f.path, next); modifiedFiles.set(f.path, next); },
+      },
+      metadataCache: {
+        getFirstLinkpathDest: linkText => files.find(f => f.basename === linkText) || null,
+        fileToLinktext: f => f.basename,
+      },
+    };
+
+    const rootDay = { date: moment('2026-03-01'), el: new Element(), scope: { register() {} }, filePath: rootFile.path };
+    const rootEntry = { timestamp: '09:00', text: 'Initial idea', lineIndex: 0 };
+
+    // Context menu includes "追记" with corner-down-right icon
+    const menu = view.openEntryMenu({}, rootDay, rootEntry, new Element());
+    const followUpItem = menu.items.find(i => i.title === t('capture.menuFollowUp'));
+    assert.ok(followUpItem);
+    assert.equal(followUpItem.icon, 'corner-down-right');
+
+    // Starting and cancelling follow-up never modifies source note
+    await view.startFollowUp(rootDay, rootEntry);
+    assert.ok(view.pendingFollowUp);
+    assert.ok(!view.followUpPillEl.classes.has('jp-location-pill--hidden'));
+    assert.equal(view.followUpPillEl.querySelector('.jp-capture-time-pill-clear').getAttribute('aria-label'), t('capture.cancelFollowUp'));
+    await view.followUpPillEl.querySelector('.jp-capture-time-pill-clear').click();
+    assert.equal(view.pendingFollowUp, null);
+    assert.ok(view.followUpPillEl.classes.has('jp-location-pill--hidden'));
+    assert.equal(modifiedFiles.size, 0);
+
+    // Submitting a first follow-up appends ^sm-xxxxxx to root note and links new memo
+    await view.startFollowUp(rootDay, rootEntry);
+    view.textareaEl.value = 'New follow-up note';
+    await view.handleSubmit();
+    assert.equal(view.pendingFollowUp, null);
+    const updatedRoot = modifiedFiles.get(rootFile.path);
+    assert.match(updatedRoot, /## Memo\n- 09:00 Initial idea \^sm-[a-z0-9]{6}\n/);
+    const blockId = updatedRoot.match(/\^(sm-[a-z0-9]{6})/)[1];
+    assert.equal(writtenPayloads.length, 1);
+    assert.equal(writtenPayloads[0], `New follow-up note [[2026-03-01#^${blockId}|↩]]`);
+
+    // Following up on an existing follow-up flattens directly to root's block ID
+    const followDay = { date: moment('2026-06-15'), el: new Element(), scope: { register() {} }, filePath: followFile.path };
+    const existingFollowEntry = { timestamp: '14:20', text: 'Existing follow-up [[2026-03-01#^sm-root01|↩]]', lineIndex: 0 };
+    await view.startFollowUp(followDay, existingFollowEntry);
+    assert.equal(view.pendingFollowUp.existingBlockId, 'sm-root01');
+    assert.equal(view.pendingFollowUp.rootFilePath, rootFile.path);
+
+    // Editing a follow-up entry strips metadata in composer and restores it on save
+    await view.startEdit(followDay, existingFollowEntry);
+    assert.equal(view.pendingFollowUp, null);
+    assert.equal(view.textareaEl.value, 'Existing follow-up');
+    const saved = await view.updateEditedEntry('Edited follow-up', view.editingEntry);
+    assert.equal(saved, true);
+    assert.equal(contents.get(followFile.path), '## Memo\n- 14:20 Edited follow-up [[2026-03-01#^sm-root01|↩]]\n');
+  } finally {
+    obsidian.moment = stub;
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+    runtimeWindow.app.vault = originalVault;
+    runtimeWindow.moment = originalWindowMoment;
+  }
+});
+
+test('thread chip renders inline with count and opens/closes Thread detail view cleanly', async () => {
+  const moment = require('moment');
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  const originalVault = runtimeWindow.app.vault;
+  const originalWindowMoment = runtimeWindow.moment;
+  try {
+    setup({ language: 'zh' });
+    const rootFile = new TFile('Daily/2026-03-01.md');
+    const followFile = new TFile('Daily/2026-06-15.md');
+    const files = [rootFile, followFile];
+    const contents = new Map([
+      [rootFile.path, '## Memo\n- 09:00 Root idea ^sm-abc123\n'],
+      [followFile.path, '## Memo\n- 18:00 Follow-up thought [[2026-03-01#^sm-abc123|↩]]\n'],
+    ]);
+    setupDailyNotesMock(files, moment);
+
+    const view = Object.create(JournalCaptureView.prototype);
+    const root = new Element();
+    view.buildTabBar(root);
+    view.capturePaneEl = new Element();
+    view.statsPaneEl = new Element();
+    view.inputCardEl = new Element();
+    view.timelineEl = new Element();
+    view.timelineScrollEl = new Element();
+    view.sentinelEl = new Element('div', { cls: 'jp-timeline-sentinel' });
+    view.days = [];
+    view.mountedEntryHeads = new Set();
+    view.currentTab = 'capture';
+    view.activeThreadKey = null;
+    view.threadReturnState = null;
+    view.threadIndex = null;
+    view.threadLoadPromise = null;
+    view.recordingBusy = false;
+    view.zenMode = false;
+    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => files.find(f => f.path === p) || null,
+        cachedRead: async f => contents.get(f.path),
+      },
+      metadataCache: {
+        getFirstLinkpathDest: linkText => files.find(f => f.basename === linkText) || null,
+      },
+    };
+    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
+    for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu', 'setCardHovered']) view[method] = () => {};
+    view.fullRebuild = async () => {};
+
+    const rootEntry = { timestamp: '09:00', text: 'Root idea ^sm-abc123', lineIndex: 0 };
+    const followEntry = { timestamp: '18:00', text: 'Follow-up thought [[2026-03-01#^sm-abc123|↩]]', lineIndex: 0 };
+    const rootHead = new Element();
+    const followHead = new Element();
+    const scope = { register() {} };
+    view.attachThreadChipSlot(rootHead, { filePath: rootFile.path, scope }, rootEntry, { cleanText: 'Root idea', blockId: 'sm-abc123', followUpTarget: null });
+    view.attachThreadChipSlot(followHead, { filePath: followFile.path, scope }, followEntry, { cleanText: 'Follow-up thought', blockId: null, followUpTarget: { linkText: '2026-03-01', blockId: 'sm-abc123' } });
+
+    await view.loadThreadIndex();
+    const rootChip = rootHead.querySelector('.jp-thread-chip');
+    const followChip = followHead.querySelector('.jp-thread-chip');
+    assert.ok(rootChip);
+    assert.ok(followChip);
+    assert.equal(rootChip.querySelector('.jp-capture-time-pill-icon').icon, 'waypoints');
+    assert.equal(followChip.querySelector('.jp-capture-time-pill-icon').icon, 'waypoints');
+    assert.equal(rootChip.getAttribute('aria-label'), t('thread.openThread', { count: '2' }));
+    assert.equal(rootChip.getAttribute('title'), undefined);
+    assert.equal(rootChip.querySelector('.jp-capture-time-pill-text').textContent, '2');
+    assert.equal(followChip.querySelector('.jp-capture-time-pill-text').textContent, '2');
+
+    // Open Thread detail view by clicking the chip
+    await rootChip.click();
+    assert.equal(view.threadBarEl.hidden, false);
+    assert.equal(view.inputCardEl.hidden, true);
+    assert.ok(view.activeThreadKey.endsWith('#sm-abc123'));
+    assert.deepEqual(
+      view.timelineEl.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent),
+      ['Root idea', 'Follow-up thought'],
+    );
+    assert.equal(view.timelineEl.querySelectorAll('.jp-thread-jump-btn').length, 2);
+
+    // Clicking back restores capture view
+    await view.threadBackBtn.click();
+    assert.equal(view.activeThreadKey, null);
+    assert.equal(view.threadBarEl.hidden, true);
+    assert.equal(view.inputCardEl.hidden, false);
   } finally {
     obsidian.moment = stub;
     runtimeWindow.app.internalPlugins = originalInternalPlugins;

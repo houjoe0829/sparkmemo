@@ -122,6 +122,15 @@ import {
   selectOnThisDayItems,
   sortEntriesChronologically,
 } from './search-rewind';
+import {
+  type EntryThreadMeta,
+  type ThreadIndex,
+  appendThreadMetadataToText,
+  buildThreadIndex,
+  ensureEntryBlockIdInSection,
+  extractThreadMetadata,
+  makeThreadEntryKey,
+} from './threads';
 
 export const CAPTURE_VIEW_TYPE = 'spark-memo-capture-view';
 
@@ -424,8 +433,39 @@ export class JournalCaptureView extends ItemView {
    * this entry in place instead of appending a new one. Cleared on submit
    * or cancel.
    */
-  private editingEntry: { day: DaySection; entry: JournalEntry } | null = null;
+  private editingEntry: { day: DaySection; entry: JournalEntry; preservedThreadMeta?: EntryThreadMeta } | null = null;
   private editingPillEl!: HTMLElement;
+  private followUpPillEl!: HTMLElement;
+  private pendingFollowUp: {
+    rootFilePath: string;
+    rootLinkText: string;
+    rootDate: Moment;
+    existingBlockId: string | null;
+    sourceLineIndex: number;
+    sourceTimestamp: string;
+    sourceText: string;
+    preview: string;
+  } | null = null;
+  private threadBarEl!: HTMLElement;
+  private threadBackBtn!: HTMLButtonElement;
+  private threadTitleEl!: HTMLElement;
+  private threadIndex: ThreadIndex | null = null;
+  private threadLoadPromise: Promise<void> | null = null;
+  private threadRefreshTimer: number | null = null;
+  private activeThreadKey: string | null = null;
+  private threadReturnState: {
+    tab: 'capture' | 'stats' | 'search' | 'location' | 'tag';
+    scrollTop: number;
+    selectedTag: string | null;
+    selectedLocationCity: string | null;
+    locationDrilled: boolean;
+  } | null = null;
+  private mountedEntryHeads = new Set<{
+    head: HTMLElement;
+    filePath: string;
+    entry: JournalEntry;
+    meta: EntryThreadMeta;
+  }>();
   /** Paths of attachments loaded from an existing entry during edit — never trashed when removed from the composer. */
   private existingEditAttachmentPaths = new Set<string>();
   /** Snapshot of composer content when entering edit mode, used to detect unsaved edits. */
@@ -597,6 +637,8 @@ export class JournalCaptureView extends ItemView {
           this.invalidateZenBackdrop();
           this.tagAggIndex = null;
           this.scheduleTagIndexRefresh();
+          this.threadIndex = null;
+          this.scheduleThreadIndexRefresh();
         }
       }),
     );
@@ -612,6 +654,8 @@ export class JournalCaptureView extends ItemView {
           this.invalidateZenBackdrop();
           this.tagAggIndex = null;
           this.scheduleTagIndexRefresh();
+          this.threadIndex = null;
+          this.scheduleThreadIndexRefresh();
         }
       }),
     );
@@ -629,6 +673,8 @@ export class JournalCaptureView extends ItemView {
           this.invalidateZenBackdrop();
           this.tagAggIndex = null;
           this.scheduleTagIndexRefresh();
+          this.threadIndex = null;
+          this.scheduleThreadIndexRefresh();
         }
       }),
     );
@@ -644,6 +690,8 @@ export class JournalCaptureView extends ItemView {
           this.invalidateZenBackdrop();
           this.dirtyYears = null;
           this.scheduleStatsRefresh();
+          this.threadIndex = null;
+          this.scheduleThreadIndexRefresh();
         }
       }),
     );
@@ -658,6 +706,7 @@ export class JournalCaptureView extends ItemView {
     // recency from the first keystroke, without waiting for the tag tab to be
     // opened. No-op if it's already built.
     void this.loadTagIndex();
+    void this.loadThreadIndex?.();
   }
 
   async onClose(): Promise<void> {
@@ -695,6 +744,11 @@ export class JournalCaptureView extends ItemView {
       window.clearTimeout(this.tagIndexRefreshTimer);
       this.tagIndexRefreshTimer = null;
     }
+    if (typeof this.threadRefreshTimer === 'number') {
+      window.clearTimeout(this.threadRefreshTimer);
+      this.threadRefreshTimer = null;
+    }
+    this.mountedEntryHeads?.clear();
     if (this.searchDebounceTimer !== null) {
       window.clearTimeout(this.searchDebounceTimer);
       this.searchDebounceTimer = null;
@@ -919,6 +973,19 @@ export class JournalCaptureView extends ItemView {
     });
     setIcon(this.locationListBtn, 'list');
     this.locationListBtn.addEventListener('click', () => this.setLocationViewMode('list'));
+
+    // Thread detail bar — shown when drilling into a follow-up thread
+    this.threadBarEl = root.createDiv({ cls: 'jp-location-bar' });
+    this.threadBarEl.hide();
+
+    this.threadBackBtn = this.threadBarEl.createEl('button', {
+      cls: 'jp-location-back-btn',
+      attr: { 'aria-label': t('thread.back') },
+    });
+    setIcon(this.threadBackBtn, 'arrow-left');
+    this.threadBackBtn.addEventListener('click', () => this.closeThreadView());
+
+    this.threadTitleEl = this.threadBarEl.createDiv({ cls: 'jp-location-bar-title', text: t('thread.title') });
   }
 
   /** Build one icon-only tab button. */
@@ -934,12 +1001,18 @@ export class JournalCaptureView extends ItemView {
 
   private switchTab(tab: 'capture' | 'stats' | 'search' | 'location' | 'tag') {
     if (this.zenMode && tab !== 'capture') return;
-    if (this.currentTab === tab) return;
+    const wasInThread = this.activeThreadKey !== null;
+    if (wasInThread) {
+      this.activeThreadKey = null;
+      this.threadReturnState = null;
+      this.threadBarEl?.hide();
+    }
+    if (!wasInThread && this.currentTab === tab) return;
     if (this.recordingBusy) {
       notice(t('notice.stopRecordingFirst'));
       return;
     }
-    const prevTab = this.currentTab;
+    const prevTab = wasInThread ? null : this.currentTab;
     this.currentTab = tab;
     if (tab !== 'capture') this.setCardHovered(false);
     // Any navigation other than "into the tag tab" drops the remembered origin.
@@ -1201,7 +1274,7 @@ export class JournalCaptureView extends ItemView {
    * file paths (e.g. "Recordings/2024-01-01_...m4a") don't cause false hits.
    */
   private entryMatchesQuery(text: string, lowerQuery: string): boolean {
-    const stripped = text
+    const stripped = extractThreadMetadata(text).cleanText
       .replace(/!\[\[[^\]]*\]\]/g, '')  // remove ![[...]] embeds
       .replace(/!\[[^\]]*\]\([^)]*\)/g, '')  // remove ![alt](url) images
       .toLowerCase();
@@ -1230,8 +1303,9 @@ export class JournalCaptureView extends ItemView {
 
       const head = row.createDiv({ cls: 'jp-timeline-entry-head' });
       head.createSpan({ cls: 'jp-timestamp', text: entry.timestamp });
-      const { text: bodyText, location } = extractLocationTag(entry.text);
+      const { bodyText, location, threadMeta } = this.prepareEntryDisplay(entry);
       if (location) this.renderLocationChip(head, day, entry, location);
+      this.attachThreadChipSlot(head, day, entry, threadMeta);
 
       const bubble = row.createDiv({ cls: 'jp-timeline-bubble jp-search-bubble' });
       // Render markdown first, then highlight keywords in the resulting DOM text nodes
@@ -1594,6 +1668,9 @@ export class JournalCaptureView extends ItemView {
     // Editing-mode pill — shown once an existing entry is loaded into the
     // input box for editing. Clicking × cancels the edit.
     this.editingPillEl = this.topPillRowEl.createDiv({ cls: 'jp-capture-time-pill jp-capture-editing-pill jp-location-pill--hidden' });
+
+    // Pending follow-up pill — shown while composing a follow-up to an older memo.
+    this.followUpPillEl = this.topPillRowEl.createDiv({ cls: 'jp-capture-time-pill jp-followup-pill jp-location-pill--hidden' });
 
     // Pending-image thumbnail strip — sits above the textarea, pushing it
     // down, so added images preview like an attachment card would.
@@ -2508,6 +2585,7 @@ export class JournalCaptureView extends ItemView {
     this.renderLocationPill();
     this.renderMetadataHintPill();
     this.renderEditingPill();
+    this.renderFollowUpPill();
   }
 
   /** DOM callbacks are synchronous; failures remain visible instead of becoming unhandled rejections. */
@@ -2961,6 +3039,115 @@ export class JournalCaptureView extends ItemView {
     clearBtn.addEventListener('click', () => { void this.requestCancelEdit(); });
   }
 
+  /** Shows/hides the pending follow-up pill above the input box. */
+  private renderFollowUpPill() {
+    if (!this.followUpPillEl) return;
+    this.followUpPillEl.empty();
+    const pending = this.pendingFollowUp;
+    this.followUpPillEl.toggleClass('jp-location-pill--hidden', !pending);
+    this.syncTopPillRow();
+    if (!pending) return;
+
+    const iconEl = this.followUpPillEl.createSpan({ cls: 'jp-capture-time-pill-icon' });
+    setIcon(iconEl, 'corner-down-right');
+    this.followUpPillEl.createSpan({
+      cls: 'jp-capture-time-pill-text',
+      text: t('capture.followUpLabel', { preview: pending.preview }),
+    });
+
+    const clearBtn = this.followUpPillEl.createEl('button', {
+      cls: 'jp-capture-time-pill-clear',
+      attr: { 'aria-label': t('capture.cancelFollowUp') },
+    });
+    setIcon(clearBtn, 'x');
+    clearBtn.addEventListener('click', () => {
+      this.pendingFollowUp = null;
+      this.renderFollowUpPill();
+    });
+  }
+
+  /** Build a compact single-line preview for a follow-up pill. */
+  private buildFollowUpPreview(date: Moment, text: string): string {
+    const isCurrentYear = date.year() === createMoment().year();
+    const dateLabel = date.format(isCurrentYear ? 'M/D' : 'YYYY/M/D');
+    const cleanBody = extractLocationTag(extractThreadMetadata(text).cleanText).text
+      .replace(/!\[\[[^\]]*\]\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleanBody) return dateLabel;
+    const snippet = cleanBody.length > 24 ? cleanBody.slice(0, 24) + '…' : cleanBody;
+    return `${dateLabel} ${snippet}`;
+  }
+
+  /** Begin composing a follow-up attached to `entry` (flattened to root if already a follow-up). */
+  private async startFollowUp(day: DaySection, entry: JournalEntry): Promise<void> {
+    if (!day.filePath) {
+      notice(t('notice.journalFileNotFound'));
+      return;
+    }
+    if (this.editingEntry) {
+      if (!(await this.confirmDiscardIfDirty())) return;
+      this.cancelEdit();
+    }
+
+    const meta = extractThreadMetadata(entry.text);
+    if (meta.followUpTarget) {
+      const target = meta.followUpTarget;
+      const rootFile = this.app.metadataCache?.getFirstLinkpathDest?.(target.linkText, day.filePath) ?? null;
+      const rootFilePath = rootFile?.path ?? '';
+      const group = rootFilePath
+        ? this.threadIndex?.threads.get(`${rootFilePath}#${target.blockId}`)
+        : undefined;
+      const rootRecord = group?.root ?? null;
+      const rootDate = rootRecord
+        ? createMoment(rootRecord.dateKey).startOf('day')
+        : day.date.clone().startOf('day');
+      const rootText = rootRecord ? rootRecord.entry.text : entry.text;
+      this.pendingFollowUp = {
+        rootFilePath: rootRecord?.filePath ?? rootFilePath,
+        rootLinkText: target.linkText,
+        rootDate,
+        existingBlockId: target.blockId,
+        sourceLineIndex: rootRecord?.lineIndex ?? entry.lineIndex,
+        sourceTimestamp: rootRecord?.timestamp ?? entry.timestamp,
+        sourceText: rootRecord?.entry.text ?? entry.text,
+        preview: this.buildFollowUpPreview(rootDate, rootText),
+      };
+    } else {
+      const file = this.app.vault.getAbstractFileByPath(day.filePath);
+      const rootLinkText = file instanceof TFile ? file.basename : day.filePath.replace(/\.md$/i, '');
+      this.pendingFollowUp = {
+        rootFilePath: day.filePath,
+        rootLinkText,
+        rootDate: day.date.clone().startOf('day'),
+        existingBlockId: meta.blockId,
+        sourceLineIndex: entry.lineIndex,
+        sourceTimestamp: entry.timestamp,
+        sourceText: entry.text,
+        preview: this.buildFollowUpPreview(day.date, entry.text),
+      };
+    }
+
+    if (this.activeThreadKey !== null) {
+      this.activeThreadKey = null;
+      this.threadReturnState = null;
+      this.threadBarEl?.hide();
+    }
+    if (this.currentTab !== 'capture') this.switchTab('capture');
+    else {
+      this.capturePaneEl?.show();
+      this.statsPaneEl?.hide();
+      this.inputCardEl?.show();
+      this.searchBarEl?.hide();
+      this.locationBarEl?.hide();
+      this.tagAggBarEl?.hide();
+    }
+
+    this.renderFollowUpPill();
+    this.focusComposer();
+    this.timelineScrollEl?.scrollTo?.({ top: 0, behavior: 'smooth' });
+  }
+
   private scheduleDraftSave(): void {
     if (this.editingEntry) return;
     if (this.draftSaveTimer !== null) window.clearTimeout(this.draftSaveTimer);
@@ -3072,7 +3259,10 @@ export class JournalCaptureView extends ItemView {
     if (!this.editingEntry) this.clearSavedDraft();
 
     if (this.currentTab !== 'capture') this.switchTab('capture');
-    this.editingEntry = { day, entry };
+    const threadMeta = extractThreadMetadata(entry.text);
+    this.editingEntry = { day, entry, preservedThreadMeta: threadMeta };
+    this.pendingFollowUp = null;
+    this.renderFollowUpPill();
     this.existingEditAttachmentPaths.clear();
     this.editInitialSnapshot = null;
     // The metadata hint pill is new-entry-only — an edit shouldn't offer to
@@ -3085,7 +3275,7 @@ export class JournalCaptureView extends ItemView {
     this.pendingCaptureOverride = null;
     this.renderCaptureTimePill();
 
-    const { text: textWithoutLocation, location } = extractLocationTag(entry.text);
+    const { text: textWithoutLocation, location } = extractLocationTag(threadMeta.cleanText);
     const audioPaths = extractAudioEmbeds(textWithoutLocation);
     const imagePaths = extractImageEmbeds(textWithoutLocation);
     const filePaths = extractFileEmbeds(textWithoutLocation);
@@ -4560,8 +4750,8 @@ export class JournalCaptureView extends ItemView {
   }
 
   private scheduleFullRebuild() {
-    // Only skip when actively on the search tab — other tabs don't hold timeline state
-    if (this.currentTab === 'search') return;
+    // Skip while on search tab or inside a thread detail view
+    if (this.currentTab === 'search' || this.activeThreadKey !== null) return;
     if (this.rerenderTimer !== null) return;
     this.rerenderTimer = window.setTimeout(() => {
       this.rerenderTimer = null;
@@ -5162,8 +5352,9 @@ export class JournalCaptureView extends ItemView {
       // Header: timestamp pill anchored to the dot via a short connector line.
       const head = row.createDiv({ cls: 'jp-timeline-entry-head' });
       head.createSpan({ cls: 'jp-timestamp', text: entry.timestamp });
-      const { text: bodyText, location } = extractLocationTag(entry.text);
+      const { bodyText, location, threadMeta } = this.prepareEntryDisplay(entry);
       if (location) this.renderLocationChip(head, day, entry, location);
+      this.attachThreadChipSlot(head, day, entry, threadMeta);
 
       // Body bubble: chat-style rounded card holding the rendered markdown.
       const bubble = row.createDiv({ cls: 'jp-timeline-bubble' });
@@ -5801,8 +5992,9 @@ export class JournalCaptureView extends ItemView {
         attr: { 'aria-label': t('capture.jumpToSource') },
       });
       tsEl.addEventListener('click', () => void this.openEntryAtLine(sourcePath, entry));
-      const { text: bodyText, location } = extractLocationTag(entry.text);
+      const { bodyText, location, threadMeta } = this.prepareEntryDisplay(entry);
       if (location) this.renderLocationChip(head, day, entry, location);
+      this.attachThreadChipSlot(head, day, entry, threadMeta);
 
       const bubble = row.createDiv({ cls: 'jp-timeline-bubble jp-search-bubble' });
       void this.renderEntryBody(bodyText, bubble, sourcePath, day.scope).then(() => {
@@ -6430,8 +6622,9 @@ export class JournalCaptureView extends ItemView {
         attr: { 'aria-label': t('capture.jumpToSource') },
       });
       tsEl.addEventListener('click', () => void this.openEntryAtLine(sourcePath, entry));
-      const { text: bodyText, location } = extractLocationTag(entry.text);
+      const { bodyText, location, threadMeta } = this.prepareEntryDisplay(entry);
       if (location) this.renderLocationChip(head, day, entry, location);
+      this.attachThreadChipSlot(head, day, entry, threadMeta);
 
       const bubble = row.createDiv({ cls: 'jp-timeline-bubble jp-search-bubble' });
       void this.renderEntryBody(bodyText, bubble, sourcePath, day.scope).then(() => {
@@ -6902,8 +7095,9 @@ export class JournalCaptureView extends ItemView {
       row.createDiv({ cls: 'jp-timeline-dot' });
       const head = row.createDiv({ cls: 'jp-timeline-entry-head' });
       head.createSpan({ cls: 'jp-timestamp', text: entry.timestamp });
-      const { text: bodyText, location } = extractLocationTag(entry.text);
+      const { bodyText, location, threadMeta } = this.prepareEntryDisplay(entry);
       if (location) this.renderLocationChip(head, day, entry, location);
+      this.attachThreadChipSlot(head, day, entry, threadMeta);
       const bubble = row.createDiv({ cls: 'jp-timeline-bubble' });
       void this.renderEntryBody(bodyText, bubble, sourcePath, day.scope).then(() => {
         this.applyImageGrid(bubble);
@@ -6936,8 +7130,9 @@ export class JournalCaptureView extends ItemView {
     const isCurrentYear = day.date.year() === createMoment().year();
     const dateTimeLabel = `${day.date.format(isCurrentYear ? 'M/D' : 'YYYY/M/D')} ${entry.timestamp}`;
     head.createSpan({ cls: 'jp-timestamp', text: dateTimeLabel });
-    const { text: bodyText, location } = extractLocationTag(entry.text);
+    const { bodyText, location, threadMeta } = this.prepareEntryDisplay(entry);
     if (location) this.renderLocationChip(head, day, entry, location);
+    this.attachThreadChipSlot(head, day, entry, threadMeta);
     const bubble = row.createDiv({ cls: 'jp-timeline-bubble' });
     void this.renderEntryBody(bodyText, bubble, sourcePath, day.scope).then(() => {
       this.applyImageGrid(bubble);
@@ -7016,6 +7211,353 @@ export class JournalCaptureView extends ItemView {
       this.tagIndexRefreshTimer = null;
       void this.loadTagIndex();
     }, 1500);
+  }
+
+  // ── Follow-up threads ───────────────────────────────────────────────────
+
+  private prepareEntryDisplay(entry: JournalEntry): {
+    bodyText: string;
+    location: EntryLocation | null;
+    threadMeta: EntryThreadMeta;
+  } {
+    const threadMeta = extractThreadMetadata(entry.text);
+    const { text: bodyText, location } = extractLocationTag(threadMeta.cleanText);
+    return { bodyText, location, threadMeta };
+  }
+
+  private scheduleThreadIndexRefresh(): void {
+    if (typeof this.threadRefreshTimer === 'number') {
+      window.clearTimeout(this.threadRefreshTimer);
+    }
+    this.threadRefreshTimer = window.setTimeout(() => {
+      this.threadRefreshTimer = null;
+      void this.loadThreadIndex();
+    }, 300);
+  }
+
+  private loadThreadIndex(): Promise<void> {
+    if (this.threadIndex) return Promise.resolve();
+    if (this.threadLoadPromise !== null) return this.threadLoadPromise;
+    this.threadLoadPromise = this.buildThreadIndexFromVault().finally(() => {
+      this.threadLoadPromise = null;
+    });
+    return this.threadLoadPromise;
+  }
+
+  private async buildThreadIndexFromVault(): Promise<void> {
+    if (!appHasDailyNotesPluginLoaded()) return;
+    try {
+      const allNotes = getAllDailyNotes();
+      const scannedDays: Array<{ filePath: string; basename: string; dateKey: string; entries: JournalEntry[] }> = [];
+      for (const file of Object.values(allNotes)) {
+        if (!(file instanceof TFile)) continue;
+        const date = getDateFromFile(file, 'day');
+        if (!date) continue;
+        try {
+          const entries = await this.readEntriesFromFile(file);
+          if (entries.length === 0) continue;
+          scannedDays.push({
+            filePath: file.path,
+            basename: file.basename,
+            dateKey: date.format('YYYY-MM-DD'),
+            entries,
+          });
+        } catch (err) {
+          console.error('[Spark Memo] thread scan read failed', err);
+        }
+      }
+
+      this.threadIndex = buildThreadIndex(scannedDays, (linkText, sourceFilePath) => {
+        const dest = this.app.metadataCache?.getFirstLinkpathDest?.(linkText, sourceFilePath);
+        if (dest?.path) return dest.path;
+        const normalized = linkText.replace(/\.md$/i, '');
+        const match = scannedDays.find(
+          d =>
+            d.filePath === linkText ||
+            d.filePath === `${normalized}.md` ||
+            d.basename === normalized,
+        );
+        return match?.filePath ?? null;
+      });
+      this.hydrateThreadChips();
+      if (this.activeThreadKey !== null) {
+        this.renderActiveThread();
+      }
+    } catch (err) {
+      console.error('[Spark Memo] build thread index failed', err);
+    }
+  }
+
+  private attachThreadChipSlot(
+    head: HTMLElement,
+    day: DaySection,
+    entry: JournalEntry,
+    meta: EntryThreadMeta,
+  ): void {
+    if (!day.filePath || !this.mountedEntryHeads) return;
+    const slot = { head, filePath: day.filePath, entry, meta };
+    this.mountedEntryHeads.add(slot);
+    day.scope.register(() => {
+      this.mountedEntryHeads?.delete(slot);
+    });
+    if (this.threadIndex) {
+      this.renderThreadChipIntoHead(slot);
+    }
+  }
+
+  private hydrateThreadChips(): void {
+    if (!this.mountedEntryHeads || !this.threadIndex) return;
+    for (const slot of this.mountedEntryHeads) {
+      this.renderThreadChipIntoHead(slot);
+    }
+  }
+
+  private renderThreadChipIntoHead(slot: {
+    head: HTMLElement;
+    filePath: string;
+    entry: JournalEntry;
+    meta: EntryThreadMeta;
+  }): void {
+    slot.head.querySelector('.jp-thread-chip')?.remove();
+    if (!this.threadIndex) return;
+    const threadKey = this.threadIndex.entryToThreadKey.get(
+      makeThreadEntryKey(slot.filePath, slot.entry.lineIndex),
+    );
+    if (!threadKey) return;
+    const group = this.threadIndex.threads.get(threadKey);
+    if (!group || (group.items.length < 2 && group.followUps.length === 0)) return;
+
+    const countLabel = String(group.items.length);
+    const chip = slot.head.createEl('button', {
+      cls: 'jp-capture-time-pill jp-thread-chip',
+      attr: {
+        type: 'button',
+        'aria-label': t('thread.openThread', { count: countLabel }),
+      },
+    });
+    const iconEl = chip.createSpan({ cls: 'jp-capture-time-pill-icon' });
+    setIcon(iconEl, 'waypoints');
+    chip.createSpan({ cls: 'jp-capture-time-pill-text', text: countLabel });
+    chip.addEventListener('click', (evt: MouseEvent) => {
+      evt.stopPropagation();
+      this.openThreadView(threadKey);
+    });
+  }
+
+  private openThreadView(threadKey: string): void {
+    if (this.recordingBusy) {
+      notice(t('notice.stopRecordingFirst'));
+      return;
+    }
+    if (this.activeThreadKey === null) {
+      this.threadReturnState = {
+        tab: this.currentTab,
+        scrollTop: this.timelineScrollEl?.scrollTop ?? 0,
+        selectedTag: this.selectedTag,
+        selectedLocationCity: this.selectedLocationCity,
+        locationDrilled: this.locationDrilled,
+      };
+    }
+    this.activeThreadKey = threadKey;
+    this.searchActive = false;
+    this.showingSearchRewind = false;
+    this.setCardHovered(false);
+    this.capturePaneEl?.show();
+    this.statsPaneEl?.hide();
+    this.inputCardEl?.hide();
+    this.searchBarEl?.hide();
+    this.locationBarEl?.hide();
+    this.tagAggBarEl?.hide();
+    this.threadBarEl?.show();
+
+    if (this.threadIndex) {
+      this.renderActiveThread();
+    } else {
+      void this.loadThreadIndex().then(() => {
+        if (this.activeThreadKey === threadKey) this.renderActiveThread();
+      });
+    }
+  }
+
+  private renderActiveThread(): void {
+    if (!this.activeThreadKey) return;
+    const group = this.threadIndex?.threads.get(this.activeThreadKey);
+    this.threadTitleEl.empty();
+    this.threadTitleEl.createSpan({ text: t('thread.title') });
+    this.threadTitleEl.createSpan({
+      cls: 'jp-location-item-count',
+      text: `${group?.items.length ?? 0}`,
+    });
+
+    this.disposeDays();
+    this.timelineEl.empty();
+    this.exhausted = true;
+    this.markEndOfTimeline();
+
+    if (!group || group.items.length === 0) {
+      this.renderTopLevelMessage(t('thread.empty'));
+      return;
+    }
+
+    const threadEl = createDiv({ cls: 'jp-timeline-day jp-thread-timeline' });
+    const threadScope = new Component();
+    threadScope.load();
+    const wrapperDay: DaySection = {
+      date: createMoment(group.items[0].dateKey).startOf('day'),
+      el: threadEl,
+      scope: threadScope,
+      filePath: null,
+    };
+
+    const currentYear = createMoment().year();
+    group.items.forEach((item, idx) => {
+      const itemDate = createMoment(item.dateKey).startOf('day');
+      const itemDay: DaySection = {
+        date: itemDate,
+        el: threadEl,
+        scope: threadScope,
+        filePath: item.filePath,
+      };
+      const row = threadEl.createDiv({ cls: 'jp-timeline-entry' });
+      const dot = row.createDiv({ cls: 'jp-timeline-dot' });
+      if (item.isRoot || idx === 0) {
+        dot.addClass('jp-timeline-dot--latest');
+      }
+
+      const head = row.createDiv({ cls: 'jp-timeline-entry-head' });
+      const dateLabel = itemDate.format(itemDate.year() === currentYear ? 'M/D' : 'YYYY/M/D');
+      head.createSpan({ cls: 'jp-timestamp', text: `${dateLabel} ${item.timestamp}` });
+
+      const { bodyText, location } = this.prepareEntryDisplay(item.entry);
+      if (location) this.renderLocationChip(head, itemDay, item.entry, location);
+
+      const jumpBtn = head.createEl('button', {
+        cls: 'jp-timeline-open-btn jp-thread-jump-btn',
+        attr: { type: 'button', 'aria-label': t('capture.jumpToDay') },
+      });
+      setIcon(jumpBtn, 'crosshair');
+      jumpBtn.addEventListener('click', (evt: MouseEvent) => {
+        evt.stopPropagation();
+        this.activeThreadKey = null;
+        this.threadReturnState = null;
+        this.threadBarEl?.hide();
+        this.markObservedToday();
+        this.currentDate = itemDate.clone();
+        this.switchTab('capture');
+      });
+
+      const bubble = row.createDiv({ cls: 'jp-timeline-bubble' });
+      void this.renderEntryBody(bodyText, bubble, item.filePath, threadScope).then(() => {
+        this.applyImageGrid(bubble);
+        this.attachImagePreviews(bubble);
+        this.renderFileEmbedCards(bubble);
+        this.attachTagClickHandlers(bubble);
+      });
+
+      this.registerEntryMenu(itemDay, item.entry, row, head, bubble);
+    });
+
+    this.timelineEl.appendChild(threadEl);
+    this.days.push(wrapperDay);
+    if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = 0;
+  }
+
+  private closeThreadView(): void {
+    const state = this.threadReturnState;
+    this.activeThreadKey = null;
+    this.threadReturnState = null;
+    this.threadBarEl?.hide();
+
+    const targetTab = state?.tab ?? this.currentTab;
+    this.currentTab = targetTab;
+    this.captureTabBtn?.toggleClass('is-active', targetTab === 'capture');
+    this.searchTabBtn?.toggleClass('is-active', targetTab === 'search');
+    this.statsTabBtn?.toggleClass('is-active', targetTab === 'stats');
+    this.locationTabBtn?.toggleClass('is-active', targetTab === 'location');
+    this.tagAggTabBtn?.toggleClass('is-active', targetTab === 'tag');
+
+    if (targetTab === 'search') {
+      this.capturePaneEl?.show();
+      this.statsPaneEl?.hide();
+      this.inputCardEl?.hide();
+      this.searchBarEl?.show();
+      this.locationBarEl?.hide();
+      this.tagAggBarEl?.hide();
+      this.searchActive = true;
+      const done =
+        this.searchQuery.length > 0
+          ? this.runSearch(this.searchQuery)
+          : this.showSearchRewind({ rerollRandom: false });
+      void done.then(() => {
+        if (this.timelineScrollEl && state) this.timelineScrollEl.scrollTop = state.scrollTop;
+      });
+      return;
+    }
+
+    if (targetTab === 'location') {
+      this.capturePaneEl?.show();
+      this.statsPaneEl?.hide();
+      this.inputCardEl?.hide();
+      this.searchBarEl?.hide();
+      this.locationBarEl?.show();
+      this.tagAggBarEl?.hide();
+      void this.loadLocationIndex().then(() => {
+        if (this.currentTab !== 'location' || this.activeThreadKey !== null) return;
+        if (state?.selectedLocationCity) {
+          this.selectLocationCity(state.selectedLocationCity);
+        } else if (state?.locationDrilled) {
+          this.backFromLocationDrill();
+        } else if (this.locationViewMode === 'map') {
+          this.renderLocationMap();
+        } else {
+          this.renderLocationList();
+        }
+        if (this.timelineScrollEl && state) this.timelineScrollEl.scrollTop = state.scrollTop;
+      });
+      return;
+    }
+
+    if (targetTab === 'tag') {
+      this.capturePaneEl?.show();
+      this.statsPaneEl?.hide();
+      this.inputCardEl?.hide();
+      this.searchBarEl?.hide();
+      this.locationBarEl?.hide();
+      this.tagAggBarEl?.show();
+      if (state?.selectedTag) {
+        const tag = state.selectedTag;
+        void this.loadTagIndex().then(() => {
+          if (this.currentTab !== 'tag' || this.activeThreadKey !== null) return;
+          this.selectTag(tag);
+          if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = state.scrollTop;
+        });
+      } else {
+        void this.ensureTagIndexAndRenderList().then(() => {
+          if (this.timelineScrollEl && state) this.timelineScrollEl.scrollTop = state.scrollTop;
+        });
+      }
+      return;
+    }
+
+    if (targetTab === 'stats') {
+      this.capturePaneEl?.hide();
+      this.statsPaneEl?.show();
+      this.inputCardEl?.show();
+      this.searchBarEl?.hide();
+      this.locationBarEl?.hide();
+      this.tagAggBarEl?.hide();
+      return;
+    }
+
+    this.capturePaneEl?.show();
+    this.statsPaneEl?.hide();
+    this.inputCardEl?.show();
+    this.searchBarEl?.hide();
+    this.locationBarEl?.hide();
+    this.tagAggBarEl?.hide();
+    void this.fullRebuild().then(() => {
+      if (this.timelineScrollEl && state) this.timelineScrollEl.scrollTop = state.scrollTop;
+    });
   }
 
   /** Debounced reload, used in response to vault mutations. */
@@ -7569,6 +8111,17 @@ export class JournalCaptureView extends ItemView {
     );
 
     if (day.filePath) {
+      menu.addItem(item =>
+        item
+          .setTitle(t('capture.menuFollowUp'))
+          .setIcon('corner-down-right')
+          .onClick(() => {
+            void this.startFollowUp(day, entry);
+          }),
+      );
+    }
+
+    if (day.filePath) {
       const targetPath = day.filePath;
       menu.addItem(item =>
         item
@@ -7631,10 +8184,10 @@ export class JournalCaptureView extends ItemView {
     return menu;
   }
 
-  /** Copy the raw markdown body of the entry (without `- HH:MM` prefix). */
+  /** Copy the raw markdown body of the entry (without `- HH:MM` prefix or hidden thread markers). */
   private async copyEntry(entry: JournalEntry): Promise<void> {
     try {
-      await navigator.clipboard.writeText(entry.text);
+      await navigator.clipboard.writeText(extractThreadMetadata(entry.text).cleanText);
       notice(t('notice.copied'));
     } catch (err) {
       console.error('[Spark Memo] copy failed', err);
@@ -7677,7 +8230,7 @@ export class JournalCaptureView extends ItemView {
 
   /** Compact preview text for the confirm modal (≤ 80 chars, single line). */
   private buildEntryPreview(entry: JournalEntry): string {
-    const raw = entry.text.replace(/\s+/g, ' ').trim();
+    const raw = extractThreadMetadata(entry.text).cleanText.replace(/\s+/g, ' ').trim();
     return raw.length > 80 ? raw.slice(0, 80) + '…' : raw;
   }
 
@@ -7852,8 +8405,68 @@ export class JournalCaptureView extends ItemView {
 
       const targetDate = this.pendingCaptureOverride?.date;
       const stamp = this.pendingCaptureOverride?.time ?? generateTimestamp();
+      let payload = raw;
+      const pendingFollowUp = this.pendingFollowUp;
+
+      if (pendingFollowUp) {
+        let targetBlockId = pendingFollowUp.existingBlockId;
+        let targetLinkText = pendingFollowUp.rootLinkText;
+        const rootAbstract = pendingFollowUp.rootFilePath
+          ? this.app.vault.getAbstractFileByPath(pendingFollowUp.rootFilePath)
+          : null;
+
+        if (!targetBlockId) {
+          if (!(rootAbstract instanceof TFile)) {
+            notice(t('notice.followUpSourceMissing'));
+            return;
+          }
+          const sourceContent = await this.app.vault.read(rootAbstract);
+          let resolvedLine = pendingFollowUp.sourceLineIndex;
+          const section = findSection(
+            sourceContent,
+            this.plugin.settings.targetHeading,
+            this.plugin.settings.headingLevel,
+          );
+          if (!section) {
+            notice(t('notice.followUpSourceMissing'));
+            return;
+          }
+          const sectionText = sourceContent.slice(section.from, section.to);
+          const parsed = parseJournalEntries(sectionText, this.plugin.settings.timestampPattern);
+          const matched = findMatchingEntry(parsed, {
+            timestamp: pendingFollowUp.sourceTimestamp,
+            text: pendingFollowUp.sourceText,
+            lineIndex: pendingFollowUp.sourceLineIndex,
+          });
+          if (!matched) {
+            notice(t('notice.followUpSourceMissing'));
+            return;
+          }
+          resolvedLine = matched.lineIndex;
+          const ensured = ensureEntryBlockIdInSection(sourceContent, this.plugin.settings, resolvedLine);
+          if (!ensured.blockId) {
+            notice(t('notice.followUpSourceMissing'));
+            return;
+          }
+          if (ensured.changed) {
+            await this.app.vault.modify(rootAbstract, ensured.content);
+          }
+          targetBlockId = ensured.blockId;
+        }
+
+        if (rootAbstract instanceof TFile) {
+          const computed = this.app.metadataCache?.fileToLinktext?.(rootAbstract, '', true);
+          if (computed) targetLinkText = computed;
+          else targetLinkText = rootAbstract.basename;
+        }
+
+        payload = appendThreadMetadataToText(raw, {
+          followUpTarget: { linkText: targetLinkText, blockId: targetBlockId },
+        });
+      }
+
       const ok = await this.plugin.writeJournalEntry(
-        raw,
+        payload,
         stamp,
         undefined,
         targetDate,
@@ -7881,6 +8494,12 @@ export class JournalCaptureView extends ItemView {
       this.pendingLocation = null;
       this.pendingMetadataHint = null;
       this.lastAppliedMetadata = null;
+      if (pendingFollowUp) {
+        this.pendingFollowUp = null;
+        this.renderFollowUpPill();
+        this.threadIndex = null;
+        void this.loadThreadIndex();
+      }
       this.renderAttachmentList();
       this.renderCaptureTimePill();
       this.renderLocationPill();
@@ -7929,9 +8548,9 @@ export class JournalCaptureView extends ItemView {
    */
   private async updateEditedEntry(
     raw: string,
-    editing: { day: DaySection; entry: JournalEntry },
+    editing: { day: DaySection; entry: JournalEntry; preservedThreadMeta?: EntryThreadMeta },
   ): Promise<boolean> {
-    const { day, entry } = editing;
+    const { day, entry, preservedThreadMeta } = editing;
     if (!day.filePath) {
       notice(t('notice.journalFileNotFound'));
       return false;
@@ -7947,6 +8566,13 @@ export class JournalCaptureView extends ItemView {
       ? override.time
       : undefined;
 
+    const finalText = preservedThreadMeta && (preservedThreadMeta.followUpTarget || preservedThreadMeta.blockId)
+      ? appendThreadMetadataToText(raw, {
+          followUpTarget: preservedThreadMeta.followUpTarget,
+          blockId: preservedThreadMeta.blockId,
+        })
+      : raw;
+
     try {
       const content = await this.app.vault.read(file);
       const next = replaceEntryTextInSection(
@@ -7954,7 +8580,7 @@ export class JournalCaptureView extends ItemView {
         this.plugin.settings,
         entry.lineIndex,
         entry.timestamp,
-        raw,
+        finalText,
         newTimestamp,
       );
       if (next === content) {
