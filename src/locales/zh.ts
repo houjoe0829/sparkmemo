@@ -343,7 +343,26 @@ const zh: TranslationDictionary = {
   "conflict.mergedNotice": "已合并 {{files}} 个冲突副本（新增 {{added}} 条 memo），并将副本移至回收站",
   "conflict.cleanedEmptyNotice": "已将 {{files}} 个无新增内容的冲突副本移至回收站",
   "conflict.manualReviewNotice": "有 {{count}} 个冲突副本包含非 Memo 章节内容，已跳过并保留，请手动核对",
-  "conflict.mergeFailedNotice": "冲突合并失败：{{error}}"
+  "conflict.mergeFailedNotice": "冲突合并失败：{{error}}",
+  "shareCard.menuAction": "生成分享图",
+  "shareCard.modalTitle": "分享卡片",
+  "shareCard.previewAlt": "Memo 分享卡片预览",
+  "shareCard.rendering": "正在生成预览…",
+  "shareCard.renderFailed": "❌ 生成分享图失败：{{error}}",
+  "shareCard.theme.paper": "暖纸手账",
+  "shareCard.theme.minimal": "极简白卡",
+  "shareCard.theme.dark": "静谧深色",
+  "shareCard.theme.gradient": "柔彩渐变",
+  "shareCard.toggleTime": "时间",
+  "shareCard.toggleLocation": "地点",
+  "shareCard.toggleWatermark": "落款",
+  "shareCard.copyImage": "复制图片",
+  "shareCard.copied": "已复制",
+  "shareCard.saveImage": "保存图片",
+  "shareCard.shareImage": "分享 / 保存",
+  "shareCard.shareFailed": "❌ 分享图片失败：{{error}}",
+  "shareCard.audioAttachment": "语音录音",
+  "shareCard.emptyCard": "（空 memo）"
 };
 
 export default zh;

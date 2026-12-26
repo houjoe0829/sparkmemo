@@ -3903,6 +3903,200 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   background: var(--interactive-accent-hover);
 }
 
+/* ── Share card export modal ───────────────────────────────────────── */
+.jp-share-card-modal {
+  width: min(480px, 92vw);
+}
+
+.jp-share-card-preview-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  max-height: 58vh;
+  overflow: auto;
+  padding: 18px 16px;
+  border-radius: 12px;
+  background: var(--background-secondary);
+  margin-bottom: 14px;
+}
+
+.jp-share-card-preview-canvas {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  margin: auto;
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.jp-share-card-preview-canvas.is-hidden {
+  display: none;
+}
+
+.jp-share-card-loading {
+  margin: auto;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  text-align: center;
+  padding: 20px 12px;
+}
+
+.jp-share-card-themes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.jp-share-theme-btn.jp-share-theme-btn.jp-share-theme-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 6px;
+  height: auto;
+  min-height: 0;
+  border-radius: 10px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.jp-share-theme-btn.jp-share-theme-btn.jp-share-theme-btn:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.jp-share-theme-btn.jp-share-theme-btn.jp-share-theme-btn.is-active {
+  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+  background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+}
+
+.jp-share-theme-swatch {
+  display: block;
+  width: 28px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+}
+
+.jp-share-theme-swatch--paper {
+  background: linear-gradient(135deg, #fbf8f1 0%, #e4dbcc 100%);
+}
+
+.jp-share-theme-swatch--minimal {
+  background: linear-gradient(135deg, #ffffff 0%, #e8ecf2 100%);
+}
+
+.jp-share-theme-swatch--dark {
+  background: linear-gradient(135deg, #1b1f2b 0%, #0e1016 100%);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.jp-share-theme-swatch--gradient {
+  background: linear-gradient(135deg, #e8e0ff 0%, #fce7f3 55%, #fef2dc 100%);
+}
+
+.jp-share-theme-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.jp-share-card-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.jp-share-toggle-btn.jp-share-toggle-btn.jp-share-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  height: auto;
+  min-height: 0;
+  border-radius: 999px;
+  background: var(--background-secondary);
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.jp-share-toggle-btn.jp-share-toggle-btn.jp-share-toggle-btn:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.jp-share-toggle-btn.jp-share-toggle-btn.jp-share-toggle-btn.is-active {
+  background: color-mix(in srgb, var(--jp-tl-dot) 12%, var(--background-primary));
+  border-color: color-mix(in srgb, var(--jp-tl-dot) 24%, transparent);
+  color: var(--jp-tl-dot);
+}
+
+.jp-share-toggle-icon,
+.jp-share-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jp-share-toggle-icon svg,
+.jp-share-action-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.jp-share-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.jp-share-action-btn.jp-share-action-btn.jp-share-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  height: auto;
+  min-height: 34px;
+  border-radius: 8px;
+  font-size: var(--font-ui-small);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jp-share-action-btn.jp-share-action-btn.jp-share-action-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (max-width: 480px) {
+  .jp-share-card-themes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .jp-share-card-actions {
+    flex-direction: column;
+  }
+  .jp-share-action-btn.jp-share-action-btn.jp-share-action-btn {
+    width: 100%;
+  }
+}
+
 /* ── Reduced motion preference ─────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .jp-capture-geo-btn.is-loading svg,

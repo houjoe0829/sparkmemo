@@ -341,7 +341,26 @@ const en = {
   "conflict.mergedNotice": "Merged {{added}} memo(s) from {{files}} conflict copy(ies) and moved them to trash",
   "conflict.cleanedEmptyNotice": "Moved {{files}} redundant conflict copy(ies) to trash",
   "conflict.manualReviewNotice": "Skipped {{count}} conflict copy(ies) containing non-Memo content. Please review manually.",
-  "conflict.mergeFailedNotice": "Conflict merge failed: {{error}}"
+  "conflict.mergeFailedNotice": "Conflict merge failed: {{error}}",
+  "shareCard.menuAction": "Export share card",
+  "shareCard.modalTitle": "Share card",
+  "shareCard.previewAlt": "Memo share card preview",
+  "shareCard.rendering": "Rendering preview…",
+  "shareCard.renderFailed": "❌ Failed to render share card: {{error}}",
+  "shareCard.theme.paper": "Warm paper",
+  "shareCard.theme.minimal": "Minimal light",
+  "shareCard.theme.dark": "Midnight dark",
+  "shareCard.theme.gradient": "Soft gradient",
+  "shareCard.toggleTime": "Time",
+  "shareCard.toggleLocation": "Location",
+  "shareCard.toggleWatermark": "Signature",
+  "shareCard.copyImage": "Copy image",
+  "shareCard.copied": "Copied",
+  "shareCard.saveImage": "Save image",
+  "shareCard.shareImage": "Share",
+  "shareCard.shareFailed": "❌ Failed to share image: {{error}}",
+  "shareCard.audioAttachment": "Voice recording",
+  "shareCard.emptyCard": "(Empty memo)"
 };
 
 export type TranslationKey = keyof typeof en;

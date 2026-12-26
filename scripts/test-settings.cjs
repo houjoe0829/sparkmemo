@@ -218,7 +218,7 @@ const obsidian = {
 const root = path.resolve(__dirname, '..');
 const output = (await esbuild.build({
   stdin: {
-    contents: `export * from './src/i18n'; export { SparkMemoSettingTab, FolderSuggestModal } from './src/settings-tab'; export { DEFAULT_SETTINGS } from './src/section'; export { default as SparkMemoPlugin } from './src/main'; export { JournalCaptureView, CalendarPickerModal, ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal, TagDeleteConfirmModal, ImagePreviewModal } from './src/capture-view'; export { isMyClaudianAvailable, openMemoInMyClaudian } from './src/myclaudian-bridge';`,
+    contents: `export * from './src/i18n'; export { SparkMemoSettingTab, FolderSuggestModal } from './src/settings-tab'; export { DEFAULT_SETTINGS } from './src/section'; export { default as SparkMemoPlugin } from './src/main'; export { JournalCaptureView, CalendarPickerModal, ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal, TagDeleteConfirmModal, ImagePreviewModal } from './src/capture-view'; export { ShareCardModal } from './src/share-card-modal'; export { isMyClaudianAvailable, openMemoInMyClaudian } from './src/myclaudian-bridge';`,
     resolveDir: root,
   },
   bundle: true, write: false, platform: 'node', format: 'cjs',
@@ -281,7 +281,18 @@ vm.runInNewContext(output, {
   cancelAnimationFrame: id => runtimeWindow.cancelAnimationFrame(id),
   AudioWorkletNode: class { constructor(...args) { return new runtimeWindow.AudioWorkletNode(...args); } },
   Float32Array,
-  createEl: tag => tag === 'canvas' ? previewCanvas : new Element(tag),
+  createEl: (tag, opts) => {
+    if (tag === 'canvas' && previewCanvas) {
+      if (opts?.cls && typeof previewCanvas.addClass === 'function') {
+        previewCanvas.addClass(...String(opts.cls).split(' ').filter(Boolean));
+      }
+      if (opts?.attr && typeof previewCanvas.setAttribute === 'function') {
+        for (const [k, v] of Object.entries(opts.attr)) previewCanvas.setAttribute(k, v);
+      }
+      return previewCanvas;
+    }
+    return new Element(tag, typeof opts === 'string' ? { cls: opts } : opts);
+  },
   createDiv: opts => new Element('div', opts),
   createSpan: opts => new Element('span', opts),
   createFragment: () => new Element('fragment'),
@@ -291,7 +302,7 @@ vm.runInNewContext(output, {
     documentElement: { style: { setProperty() {} } },
   },
 });
-const { SparkMemoPlugin, SparkMemoSettingTab, JournalCaptureView, CalendarPickerModal, DEFAULT_SETTINGS, normalizeLanguage, setLanguage, currentLocale, t } = loaded.exports;
+const { SparkMemoPlugin, SparkMemoSettingTab, JournalCaptureView, CalendarPickerModal, ShareCardModal, DEFAULT_SETTINGS, normalizeLanguage, setLanguage, currentLocale, t } = loaded.exports;
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function setup(overrides = {}) {
@@ -3430,6 +3441,126 @@ test('desktop card hover stays stable across macOS Pinyin IME spurious pointerle
   } finally {
     runtimeWindow.setTimeout = prevSetTimeout;
     runtimeWindow.clearTimeout = prevClearTimeout;
+  }
+});
+
+test('openEntryMenu includes share card item after follow up, and ShareCardModal manages themes, toggles, persistence, and tooltip policy', async () => {
+  const moment = require('moment');
+  const prevLocalStorage = runtimeWindow.localStorage;
+  const prevCanvas = previewCanvas;
+  const store = new Map();
+  let drawCount = 0;
+  let encodeCount = 0;
+  runtimeWindow.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, val) => store.set(key, String(val)),
+    removeItem: key => store.delete(key),
+  };
+  const makeGrad = () => ({ addColorStop() {} });
+  const ctx = {
+    font: '', fillStyle: '', strokeStyle: '', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter',
+    textAlign: 'left', textBaseline: 'alphabetic', shadowColor: '', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+    measureText: text => ({ width: String(text).length * 10 }),
+    setTransform() { drawCount++; }, createLinearGradient: makeGrad, createRadialGradient: makeGrad,
+    fillRect() {}, fillText() {}, drawImage() {}, beginPath() {}, closePath() {},
+    moveTo() {}, lineTo() {}, arc() {}, arcTo() {}, quadraticCurveTo() {},
+    fill() {}, stroke() {}, clip() {}, save() {}, restore() {}, translate() {}, rotate() {},
+  };
+  const makeMockCanvas = () => {
+    const el = new Element('canvas');
+    el.width = 0;
+    el.height = 0;
+    el.getContext = id => (id === '2d' ? ctx : null);
+    el.toBlob = cb => {
+      encodeCount++;
+      cb(new Blob(['png'], { type: 'image/png' }));
+    };
+    return el;
+  };
+  previewCanvas = makeMockCanvas();
+  const flushPromises = () => new Promise(resolve => setImmediate(resolve));
+  const checkNoTitleAttr = el => {
+    assert.equal(el.getAttribute('title'), undefined);
+    for (const child of el.children) checkNoTitleAttr(child);
+  };
+
+  try {
+    setup({ language: 'zh' });
+    const view = Object.create(JournalCaptureView.prototype);
+    view.plugin = { settings: { ...DEFAULT_SETTINGS } };
+    view.app = { vault: { getAbstractFileByPath: () => null }, metadataCache: { getFirstLinkpathDest: () => null } };
+    const day = { date: moment('2026-12-26'), filePath: 'Daily/2026-12-26.md', el: new Element(), scope: { register() {} } };
+    const entry = { timestamp: '20:43', text: '测试分享卡片 [西湖区](geo:30.2741,120.1551)', lineIndex: 0 };
+
+    const menu = view.openEntryMenu({}, day, entry, new Element());
+    const followIdx = menu.items.findIndex(item => item.title === t('capture.menuFollowUp'));
+    const shareIdx = menu.items.findIndex(item => item.title === t('shareCard.menuAction'));
+    assert.ok(followIdx >= 0);
+    assert.equal(shareIdx, followIdx + 1);
+    assert.equal(menu.items[shareIdx].icon, 'share-2');
+
+    // Text-only modal renders synchronously on open with no loading text and enabled buttons
+    const modal = new ShareCardModal(view.app, {
+      date: day.date,
+      timestamp: entry.timestamp,
+      text: entry.text,
+      sourcePath: day.filePath,
+      accentColor: '#7c3aed',
+    });
+    modal.open();
+    assert.ok(modal.modalEl.classes.has('jp-share-card-modal'));
+    assert.ok(modal.modalEl.classes.has('jp-no-tooltip'));
+    checkNoTitleAttr(modal.modalEl);
+
+    const loadingEl = modal.contentEl.querySelector('.jp-share-card-loading');
+    const canvasEl = modal.contentEl.querySelector('.jp-share-card-preview-canvas');
+    const themeBtns = modal.contentEl.querySelectorAll('.jp-share-theme-btn');
+    const toggleBtns = modal.contentEl.querySelectorAll('.jp-share-toggle-btn');
+    const actionBtns = modal.contentEl.querySelectorAll('.jp-share-action-btn');
+    assert.equal(loadingEl.hidden, true);
+    assert.ok(canvasEl && !canvasEl.classes.has('is-hidden'));
+    assert.equal(themeBtns.length, 4);
+    assert.equal(toggleBtns.length, 3);
+    assert.equal(actionBtns.every(btn => btn.disabled === false), true);
+    assert.equal(drawCount, 1);
+    await flushPromises();
+    assert.equal(encodeCount, 1);
+
+    // Switching theme and toggling location never flash loading text or disable action buttons
+    await themeBtns[0].click(); // Warm paper
+    assert.equal(loadingEl.hidden, true);
+    assert.equal(actionBtns.every(btn => btn.disabled === false), true);
+    assert.equal(drawCount, 2);
+
+    await toggleBtns[1].click(); // Location off
+    assert.equal(loadingEl.hidden, true);
+    assert.equal(actionBtns.every(btn => btn.disabled === false), true);
+    assert.equal(drawCount, 3);
+    await flushPromises();
+
+    const savedPrefs = JSON.parse(store.get('spark-memo-share-card-prefs-v1'));
+    assert.equal(savedPrefs.theme, 'paper');
+    assert.equal(savedPrefs.showLocation, false);
+    assert.ok(encodeCount >= 3);
+    modal.close();
+
+    // Modal without location hides Location toggle and restores persisted theme
+    previewCanvas = makeMockCanvas();
+    const noLocModal = new ShareCardModal(view.app, {
+      date: day.date,
+      timestamp: entry.timestamp,
+      text: '纯文字 memo',
+      sourcePath: day.filePath,
+      accentColor: '#7c3aed',
+    });
+    noLocModal.open();
+    assert.equal(noLocModal.contentEl.querySelectorAll('.jp-share-toggle-btn').length, 2);
+    assert.ok(noLocModal.contentEl.querySelectorAll('.jp-share-theme-btn')[0].classes.has('is-active'));
+    assert.equal(noLocModal.contentEl.querySelector('.jp-share-card-loading').hidden, true);
+    noLocModal.close();
+  } finally {
+    runtimeWindow.localStorage = prevLocalStorage;
+    previewCanvas = prevCanvas;
   }
 });
 

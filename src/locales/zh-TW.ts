@@ -343,7 +343,26 @@ const dictionary: TranslationDictionary = {
   "conflict.mergedNotice": "已合併 {{files}} 個衝突副本（新增 {{added}} 則 memo），並將副本移至垃圾桶",
   "conflict.cleanedEmptyNotice": "已將 {{files}} 個無新增內容的衝突副本移至垃圾桶",
   "conflict.manualReviewNotice": "有 {{count}} 個衝突副本包含非 Memo 區塊內容，已略過並保留，請手動核對",
-  "conflict.mergeFailedNotice": "衝突合併失敗：{{error}}"
+  "conflict.mergeFailedNotice": "衝突合併失敗：{{error}}",
+  "shareCard.menuAction": "產生分享圖",
+  "shareCard.modalTitle": "分享卡片",
+  "shareCard.previewAlt": "Memo 分享卡片預覽",
+  "shareCard.rendering": "正在產生預覽…",
+  "shareCard.renderFailed": "❌ 產生分享圖失敗：{{error}}",
+  "shareCard.theme.paper": "暖紙手帳",
+  "shareCard.theme.minimal": "極簡白卡",
+  "shareCard.theme.dark": "靜謐深色",
+  "shareCard.theme.gradient": "柔彩漸層",
+  "shareCard.toggleTime": "時間",
+  "shareCard.toggleLocation": "地點",
+  "shareCard.toggleWatermark": "落款",
+  "shareCard.copyImage": "複製圖片",
+  "shareCard.copied": "已複製",
+  "shareCard.saveImage": "儲存圖片",
+  "shareCard.shareImage": "分享 / 儲存",
+  "shareCard.shareFailed": "❌ 分享圖片失敗：{{error}}",
+  "shareCard.audioAttachment": "語音錄音",
+  "shareCard.emptyCard": "（空 memo）"
 };
 
 export default dictionary;

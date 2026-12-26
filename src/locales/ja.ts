@@ -343,7 +343,26 @@ const dictionary: TranslationDictionary = {
   "conflict.mergedNotice": "{{files}} 件の競合コピーから {{added}} 件のメモを統合し、ゴミ箱に移動しました",
   "conflict.cleanedEmptyNotice": "追加内容のない競合コピー {{files}} 件をゴミ箱に移動しました",
   "conflict.manualReviewNotice": "Memo セクション以外を含む競合コピー {{count}} 件はスキップしました。手動で確認してください",
-  "conflict.mergeFailedNotice": "競合の統合に失敗しました：{{error}}"
+  "conflict.mergeFailedNotice": "競合の統合に失敗しました：{{error}}",
+  "shareCard.menuAction": "シェア画像を作成",
+  "shareCard.modalTitle": "シェアカード",
+  "shareCard.previewAlt": "メモのシェアカードプレビュー",
+  "shareCard.rendering": "プレビューを生成中…",
+  "shareCard.renderFailed": "❌ シェア画像の生成に失敗しました：{{error}}",
+  "shareCard.theme.paper": "温もり紙",
+  "shareCard.theme.minimal": "ミニマル白",
+  "shareCard.theme.dark": "ミッドナイト",
+  "shareCard.theme.gradient": "柔彩グラデ",
+  "shareCard.toggleTime": "日時",
+  "shareCard.toggleLocation": "場所",
+  "shareCard.toggleWatermark": "署名",
+  "shareCard.copyImage": "画像をコピー",
+  "shareCard.copied": "コピー済み",
+  "shareCard.saveImage": "画像を保存",
+  "shareCard.shareImage": "共有 / 保存",
+  "shareCard.shareFailed": "❌ 画像の共有に失敗しました：{{error}}",
+  "shareCard.audioAttachment": "音声録音",
+  "shareCard.emptyCard": "（空のメモ）"
 };
 
 export default dictionary;

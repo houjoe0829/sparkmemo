@@ -131,6 +131,7 @@ import {
   extractThreadMetadata,
   makeThreadEntryKey,
 } from './threads';
+import { ShareCardModal } from './share-card-modal';
 
 export const CAPTURE_VIEW_TYPE = 'spark-memo-capture-view';
 
@@ -8319,6 +8320,21 @@ export class JournalCaptureView extends ItemView {
           }),
       );
     }
+
+    menu.addItem(item =>
+      item
+        .setTitle(t('shareCard.menuAction'))
+        .setIcon('share-2')
+        .onClick(() => {
+          new ShareCardModal(this.app, {
+            date: day.date,
+            timestamp: entry.timestamp,
+            text: entry.text,
+            sourcePath: day.filePath ?? '',
+            accentColor: this.plugin.settings.timestampColor,
+          }).open();
+        }),
+    );
 
     if (day.filePath) {
       const targetPath = day.filePath;
