@@ -74,13 +74,19 @@ import {
   VIEW_TOP,
   WORLD_ASPECT,
   WORLD_W,
+  type MapPinchSession,
+  beginPinchSession,
   buildSites,
   clusterSites,
+  commitPinchSession,
   dotRadius,
   hoverRadius,
+  panPinchSession,
   pickCenterLon,
   pickClusterLabelName,
   pickClusterLabels,
+  rebasePinchSession,
+  updatePinchZoom,
 } from './map-view';
 import { LAND_PATH } from './land-data';
 import { ZenBackdrop, ZenLocation, runZenTransition } from './zen-presentation';
@@ -297,6 +303,8 @@ export class JournalCaptureView extends ItemView {
   private tagListScrollTop = 0;
   private mapResizeObserver: ResizeObserver | null = null;
   private mapResizeTimer: number | null = null;
+  private mapCleanup: (() => void) | null = null;
+  private mapRenderSeq = 0;
 
   // Tag-aggregation tab state
   private tagAggBarEl!: HTMLElement;
@@ -6186,12 +6194,15 @@ export class JournalCaptureView extends ItemView {
 
   /** Stop watching the map container for resizes and drop any pending re-render. */
   private teardownMap() {
+    this.mapCleanup?.();
+    this.mapCleanup = null;
     this.mapResizeObserver?.disconnect();
     this.mapResizeObserver = null;
     if (this.mapResizeTimer !== null) {
       window.clearTimeout(this.mapResizeTimer);
       this.mapResizeTimer = null;
     }
+    this.timelineScrollEl?.removeClass('jp-timeline-scroll--map');
     this.sentinelEl.show();
   }
 
@@ -6244,16 +6255,56 @@ export class JournalCaptureView extends ItemView {
     // vertical drift even though the map itself fits exactly. Hide it here and
     // restore in teardownMap().
     this.sentinelEl.hide();
+    this.timelineScrollEl?.addClass('jp-timeline-scroll--map');
     let baseHeight = this.measureMapHeight(stage);
     let worldPx = 0;
     let mapH = baseHeight;
     const ignoredPlaceholders = new Set<string>([t('location.placeholder'), '位置', 'Location', '場所']);
+    const sites = buildSites(all, (e) => e.location);
 
-    const syncControlState = () => {
-      zoomInBtn.disabled = this.mapZoom >= MAP_MAX_ZOOM - 0.01;
-      zoomOutBtn.disabled = this.mapZoom <= MAP_MIN_ZOOM + 0.01;
-      resetBtn.toggleClass('is-hidden', this.mapZoom <= MAP_MIN_ZOOM + 0.01);
-      wrap.toggleClass('is-zoomed', this.mapZoom > MAP_MIN_ZOOM + 0.01);
+    // Keep the SVG and basemap geometry mounted for the entire lifetime of the
+    // map view so touch streams never lose their target element mid-gesture, and
+    // panning/pinching doesn't re-parse the world coastline paths.
+    const mapId = ++this.mapRenderSeq;
+    const landId = `jp-map-land-${mapId}`;
+    const lakesId = `jp-map-lakes-${mapId}`;
+    const svg = wrap.createSvg('svg', { cls: 'jp-map-svg' });
+    svg.setAttribute('viewBox', `${-WORLD_W} ${VIEW_TOP} ${WORLD_W * 3} ${VIEW_H}`);
+
+    const defs = svg.createSvg('defs');
+    defs.createSvg('path', { attr: { id: landId, d: LAND_PATH } });
+    defs.createSvg('path', { attr: { id: lakesId, d: LAKES_PATH } });
+
+    const basemapGroup = svg.createSvg('g', { cls: 'jp-map-basemap' });
+    for (const dx of [-WORLD_W, 0, WORLD_W]) {
+      const use = basemapGroup.createSvg('use', { cls: 'jp-map-land' });
+      use.setAttribute('href', `#${landId}`);
+      use.setAttribute('x', String(dx));
+    }
+
+    const lakesGroup = svg.createSvg('g', { cls: 'jp-map-lakes-layer' });
+    lakesGroup.classList.add('is-hidden');
+    for (const dx of [-WORLD_W, 0, WORLD_W]) {
+      const lakesUse = lakesGroup.createSvg('use', { cls: 'jp-map-lakes' });
+      lakesUse.setAttribute('href', `#${lakesId}`);
+      lakesUse.setAttribute('x', String(dx));
+    }
+
+    const markersGroup = svg.createSvg('g', { cls: 'jp-map-markers' });
+
+    const syncControlState = (zoom: number = this.mapZoom) => {
+      zoomInBtn.disabled = zoom >= MAP_MAX_ZOOM - 0.01;
+      zoomOutBtn.disabled = zoom <= MAP_MIN_ZOOM + 0.01;
+      resetBtn.toggleClass('is-hidden', zoom <= MAP_MIN_ZOOM + 0.01);
+      wrap.toggleClass('is-zoomed', zoom > MAP_MIN_ZOOM + 0.01);
+    };
+
+    const applyRewind = () => {
+      if (worldPx <= 0) return;
+      if (wrap.scrollLeft < worldPx * 0.5) wrap.scrollLeft += worldPx;
+      else if (wrap.scrollLeft > worldPx * 1.5) wrap.scrollLeft -= worldPx;
+      this.mapScrollLeft = wrap.scrollLeft;
+      this.mapScrollTop = wrap.scrollTop;
     };
 
     const draw = (anchor?: { ax: number; ay: number; normX: number; normY: number }) => {
@@ -6267,34 +6318,17 @@ export class JournalCaptureView extends ItemView {
       const unitPerPx = WORLD_W / worldPx;
       const showDetail = zoom >= MAP_DETAIL_ZOOM;
 
-      const sites = buildSites(all, (e) => e.location);
       const clusters = clusterSites(sites, CLUSTER_RADIUS_PX * unitPerPx);
       const labelMap = showDetail
         ? pickClusterLabels(clusters, unitPerPx, c => pickClusterLabelName(c.items, e => e.location.name, ignoredPlaceholders))
         : null;
 
-      wrap.empty();
-      const svg = wrap.createSvg('svg', { cls: 'jp-map-svg' });
       svg.setAttribute('width', String(Math.round(worldPx * 3)));
       svg.setAttribute('height', String(mapH));
-      svg.setAttribute('viewBox', `${-WORLD_W} ${VIEW_TOP} ${WORLD_W * 3} ${VIEW_H}`);
+      svg.setCssStyles({ transform: '' });
+      lakesGroup.classList.toggle('is-hidden', !showDetail);
 
-      // One copy of the land (and lakes) geometry, instanced three times — no data duplication.
-      const defs = svg.createSvg('defs');
-      defs.createSvg('path', { attr: { id: 'jp-map-land', d: LAND_PATH } });
-      if (showDetail) {
-        defs.createSvg('path', { attr: { id: 'jp-map-lakes', d: LAKES_PATH } });
-      }
-      for (const dx of [-WORLD_W, 0, WORLD_W]) {
-        const use = svg.createSvg('use', { cls: 'jp-map-land' });
-        use.setAttribute('href', '#jp-map-land');
-        use.setAttribute('x', String(dx));
-        if (showDetail) {
-          const lakesUse = svg.createSvg('use', { cls: 'jp-map-lakes' });
-          lakesUse.setAttribute('href', '#jp-map-lakes');
-          lakesUse.setAttribute('x', String(dx));
-        }
-      }
+      markersGroup.replaceChildren();
 
       // Markers are real elements in all three copies so each stays clickable.
       // Drawn smallest-first so a dense cluster's number is never covered by a
@@ -6304,7 +6338,7 @@ export class JournalCaptureView extends ItemView {
       const ordered = [...clusters].sort((a, b) => a.count - b.count);
       for (const dx of [-WORLD_W, 0, WORLD_W]) {
         for (const c of ordered) {
-          const g = svg.createSvg('g', { cls: 'jp-map-marker' });
+          const g = markersGroup.createSvg('g', { cls: 'jp-map-marker' });
           g.setAttribute('transform', `translate(${(c.x + dx).toFixed(1)} ${c.y.toFixed(1)})`);
 
           const rest = dotRadius(c.count) * unitPerPx;
@@ -6358,7 +6392,7 @@ export class JournalCaptureView extends ItemView {
       }
       this.mapScrollLeft = wrap.scrollLeft;
       this.mapScrollTop = wrap.scrollTop;
-      syncControlState();
+      syncControlState(zoom);
     };
 
     const setZoomAt = (nextZoom: number, clientX?: number, clientY?: number) => {
@@ -6376,9 +6410,149 @@ export class JournalCaptureView extends ItemView {
 
     draw();
 
-    zoomInBtn.addEventListener('click', () => setZoomAt(this.mapZoom * 1.5));
-    zoomOutBtn.addEventListener('click', () => setZoomAt(this.mapZoom / 1.5));
+    const MAP_EDGE_SWIPE_GUARD_PX = 28;
+    let wheelRaf: number | null = null;
+    let pinchRaf: number | null = null;
+    let momentumRaf: number | null = null;
+    let pinchSession: MapPinchSession | null = null;
+    let touchActive = false;
+    let touchMoved = false;
+    let edgeSwipePassThrough = false;
+    let suppressTouchClickUntil = 0;
+    let activeTouchIds: [number, number] | null = null;
+    let panTouchId: number | null = null;
+    let panStartX = 0;
+    let panStartY = 0;
+    let panLastX = 0;
+    let panLastY = 0;
+    let panLastTime = 0;
+    let panVx = 0;
+    let panVy = 0;
+    let pinchFallbackTouchId: number | null = null;
+    let pinchFallbackLastX = 0;
+    let pinchFallbackLastY = 0;
+
+    const stopMomentum = () => {
+      if (momentumRaf !== null) {
+        window.cancelAnimationFrame(momentumRaf);
+        momentumRaf = null;
+      }
+    };
+
+    const startMomentum = () => {
+      stopMomentum();
+      const now = performance.now();
+      if (now - panLastTime > 80) return;
+      let vx = panVx;
+      let vy = panVy;
+      if (Math.hypot(vx, vy) <= 0.15) return;
+      let prevTime = now;
+      const step = (ts: number) => {
+        const dt = Math.min(32, Math.max(1, ts - prevTime));
+        prevTime = ts;
+        const maxTop = Math.max(0, mapH - baseHeight);
+        wrap.scrollLeft -= vx * dt;
+        wrap.scrollTop = Math.max(0, Math.min(maxTop, wrap.scrollTop - vy * dt));
+        applyRewind();
+        const decay = Math.pow(0.95, dt / 16.67);
+        vx *= decay;
+        vy *= decay;
+        if (Math.hypot(vx, vy) > 0.03) {
+          momentumRaf = window.requestAnimationFrame(step);
+        } else {
+          momentumRaf = null;
+        }
+      };
+      momentumRaf = window.requestAnimationFrame(step);
+    };
+
+    const applyPinchPreview = () => {
+      if (!pinchSession) return;
+      const { zoom, scale, tx, ty } = pinchSession.current;
+      svg.setCssStyles({ transform: `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${scale.toFixed(4)})` });
+      lakesGroup.classList.toggle('is-hidden', zoom < MAP_DETAIL_ZOOM);
+      syncControlState(zoom);
+    };
+
+    const schedulePinchPreview = () => {
+      if (pinchRaf !== null) return;
+      pinchRaf = window.requestAnimationFrame(() => {
+        pinchRaf = null;
+        applyPinchPreview();
+      });
+    };
+
+    const commitPinch = () => {
+      if (pinchRaf !== null) {
+        window.cancelAnimationFrame(pinchRaf);
+        pinchRaf = null;
+      }
+      if (!pinchSession) return;
+      const committed = commitPinchSession(pinchSession);
+      pinchSession = null;
+      activeTouchIds = null;
+      pinchFallbackTouchId = null;
+      svg.setCssStyles({ transform: '' });
+      this.mapZoom = committed.zoom;
+      draw({
+        ax: committed.ax,
+        ay: committed.ay,
+        normX: committed.normX,
+        normY: committed.normY,
+      });
+    };
+
+    const getTouchPair = (touches: TouchList): [Touch, Touch] | null => {
+      if (touches.length < 2) return null;
+      if (activeTouchIds) {
+        let first: Touch | null = null;
+        let second: Touch | null = null;
+        for (let i = 0; i < touches.length; i++) {
+          const touch = touches[i];
+          if (touch.identifier === activeTouchIds[0]) first = touch;
+          else if (touch.identifier === activeTouchIds[1]) second = touch;
+        }
+        if (first && second) return [first, second];
+      }
+      return [touches[0], touches[1]];
+    };
+
+    const getPairMetrics = (pair: [Touch, Touch]) => {
+      const rect = wrap.getBoundingClientRect();
+      const midX = (pair[0].clientX + pair[1].clientX) / 2 - rect.left;
+      const midY = (pair[0].clientY + pair[1].clientY) / 2 - rect.top;
+      const dist = Math.hypot(pair[1].clientX - pair[0].clientX, pair[1].clientY - pair[0].clientY);
+      return { midX, midY, dist };
+    };
+
+    const findTouchById = (touches: TouchList, id: number | null): Touch | null => {
+      if (id === null) return null;
+      for (let i = 0; i < touches.length; i++) {
+        if (touches[i].identifier === id) return touches[i];
+      }
+      return null;
+    };
+
+    zoomInBtn.addEventListener('click', () => {
+      stopMomentum();
+      if (pinchSession) commitPinch();
+      setZoomAt(this.mapZoom * 1.5);
+    });
+    zoomOutBtn.addEventListener('click', () => {
+      stopMomentum();
+      if (pinchSession) commitPinch();
+      setZoomAt(this.mapZoom / 1.5);
+    });
     resetBtn.addEventListener('click', () => {
+      stopMomentum();
+      if (pinchRaf !== null) {
+        window.cancelAnimationFrame(pinchRaf);
+        pinchRaf = null;
+      }
+      pinchSession = null;
+      activeTouchIds = null;
+      pinchFallbackTouchId = null;
+      svg.setCssStyles({ transform: '' });
       this.mapZoom = MAP_MIN_ZOOM;
       this.mapScrollLeft = null;
       this.mapScrollTop = 0;
@@ -6389,17 +6563,14 @@ export class JournalCaptureView extends ItemView {
     wrap.addEventListener(
       'scroll',
       () => {
-        // Silent rewind: keep the viewport inside the middle world copy.
-        if (wrap.scrollLeft < worldPx * 0.5) wrap.scrollLeft += worldPx;
-        else if (wrap.scrollLeft > worldPx * 1.5) wrap.scrollLeft -= worldPx;
-        this.mapScrollLeft = wrap.scrollLeft;
-        this.mapScrollTop = wrap.scrollTop;
+        if (pinchSession) return;
+        applyRewind();
       },
       { passive: true },
     );
 
     // Desktop mouse drag-to-pan (2D when zoomed) + wheel/trackpad pinch zoom,
-    // plus mobile two-finger pinch zoom & touch propagation guard.
+    // plus mobile single-finger pan (with momentum) & two-finger pinch zoom.
     let mapDragging = false;
     let mapDragged = false;
     let mapDragStartX = 0;
@@ -6408,6 +6579,7 @@ export class JournalCaptureView extends ItemView {
     let mapDragStartScrollTop = 0;
     wrap.addEventListener('mousedown', (ev: MouseEvent) => {
       if (ev.button !== 0) return;
+      stopMomentum();
       mapDragging = true;
       mapDragged = false;
       mapDragStartX = ev.clientX;
@@ -6433,18 +6605,18 @@ export class JournalCaptureView extends ItemView {
     wrap.addEventListener('mouseup', onMapMouseUp);
     wrap.addEventListener('mouseleave', onMapMouseUp);
     wrap.addEventListener('click', (ev: MouseEvent) => {
-      if (mapDragged) {
+      if (mapDragged || Date.now() < suppressTouchClickUntil) {
         ev.preventDefault();
         ev.stopPropagation();
         mapDragged = false;
       }
     }, true);
 
-    let wheelRaf: number | null = null;
     let pendingWheelFactor = 1;
     let pendingWheelX = 0;
     let pendingWheelY = 0;
     wrap.addEventListener('wheel', (ev: WheelEvent) => {
+      stopMomentum();
       // Pinch on trackpad (ctrlKey) or vertical mouse wheel zooms around cursor.
       // Horizontal trackpad/wheel gestures continue panning naturally.
       if (ev.ctrlKey || Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
@@ -6464,47 +6636,251 @@ export class JournalCaptureView extends ItemView {
       }
     }, { passive: false });
 
-    let pinchDist = 0;
-    let pinchRaf: number | null = null;
-    let pendingPinchFactor = 1;
-    let pendingPinchX = 0;
-    let pendingPinchY = 0;
     wrap.addEventListener('touchstart', (ev: TouchEvent) => {
-      ev.stopPropagation();
-      if (ev.touches.length === 2) {
-        pinchDist = Math.hypot(
-          ev.touches[1].clientX - ev.touches[0].clientX,
-          ev.touches[1].clientY - ev.touches[0].clientY,
-        );
+      if (ev.touches.length === 1 && !pinchSession) {
+        const touch = ev.touches[0];
+        if (Platform.isMobile && touch.clientX <= MAP_EDGE_SWIPE_GUARD_PX) {
+          // Let left-edge swipes bubble to Obsidian / Better Workspace so the sidebar drawer can open.
+          edgeSwipePassThrough = true;
+          touchActive = false;
+          touchMoved = false;
+          panTouchId = null;
+          suppressTouchClickUntil = 0;
+          stopMomentum();
+          return;
+        }
       }
-    }, { passive: true });
-    wrap.addEventListener('touchmove', (ev: TouchEvent) => {
+
+      edgeSwipePassThrough = false;
       ev.stopPropagation();
-      if (ev.touches.length === 2 && pinchDist > 0) {
+      stopMomentum();
+      touchActive = true;
+      if (ev.touches.length >= 2) {
         ev.preventDefault();
-        const nextDist = Math.hypot(
-          ev.touches[1].clientX - ev.touches[0].clientX,
-          ev.touches[1].clientY - ev.touches[0].clientY,
-        );
-        if (nextDist > 0) {
-          pendingPinchFactor *= nextDist / pinchDist;
-          pendingPinchX = (ev.touches[0].clientX + ev.touches[1].clientX) / 2;
-          pendingPinchY = (ev.touches[0].clientY + ev.touches[1].clientY) / 2;
-          pinchDist = nextDist;
-          if (pinchRaf === null) {
-            pinchRaf = window.requestAnimationFrame(() => {
-              pinchRaf = null;
-              const f = pendingPinchFactor;
-              pendingPinchFactor = 1;
-              setZoomAt(this.mapZoom * f, pendingPinchX, pendingPinchY);
-            });
+        touchMoved = true;
+        panTouchId = null;
+        pinchFallbackTouchId = null;
+        const pair = [ev.touches[0], ev.touches[1]] as [Touch, Touch];
+        activeTouchIds = [pair[0].identifier, pair[1].identifier];
+        if (pinchSession) {
+          const { midX, midY, dist } = getPairMetrics(pair);
+          pinchSession = rebasePinchSession(pinchSession, midX, midY, dist);
+        } else {
+          applyRewind();
+          const { midX, midY, dist } = getPairMetrics(pair);
+          pinchSession = beginPinchSession({
+            layoutZoom: this.mapZoom,
+            worldPx,
+            mapH,
+            baseHeight,
+            paneW: wrap.clientWidth || 320,
+            startScrollLeft: wrap.scrollLeft,
+            startScrollTop: wrap.scrollTop,
+            midX,
+            midY,
+            dist,
+          });
+        }
+        return;
+      }
+
+      if (ev.touches.length === 1) {
+        suppressTouchClickUntil = 0;
+        const touch = ev.touches[0];
+        if (pinchSession) {
+          pinchFallbackTouchId = touch.identifier;
+          pinchFallbackLastX = touch.clientX;
+          pinchFallbackLastY = touch.clientY;
+          touchMoved = true;
+          return;
+        }
+        touchMoved = false;
+        panTouchId = touch.identifier;
+        panStartX = touch.clientX;
+        panStartY = touch.clientY;
+        panLastX = touch.clientX;
+        panLastY = touch.clientY;
+        panLastTime = performance.now();
+        panVx = 0;
+        panVy = 0;
+      }
+    }, { passive: false });
+
+    wrap.addEventListener('touchmove', (ev: TouchEvent) => {
+      if (edgeSwipePassThrough && ev.touches.length === 1) return;
+      edgeSwipePassThrough = false;
+      ev.stopPropagation();
+      if (pinchSession && ev.touches.length >= 2) {
+        ev.preventDefault();
+        const pair = getTouchPair(ev.touches);
+        if (!pair) return;
+        const trackingChanged =
+          !activeTouchIds ||
+          pair[0].identifier !== activeTouchIds[0] ||
+          pair[1].identifier !== activeTouchIds[1];
+        const { midX, midY, dist } = getPairMetrics(pair);
+        if (trackingChanged) {
+          activeTouchIds = [pair[0].identifier, pair[1].identifier];
+          pinchSession = rebasePinchSession(pinchSession, midX, midY, dist);
+          return;
+        }
+        pinchSession = updatePinchZoom(pinchSession, midX, midY, dist);
+        schedulePinchPreview();
+        return;
+      }
+
+      if (pinchSession && ev.touches.length === 1) {
+        ev.preventDefault();
+        const touch = ev.touches[0];
+        if (pinchFallbackTouchId !== touch.identifier) {
+          pinchFallbackTouchId = touch.identifier;
+          pinchFallbackLastX = touch.clientX;
+          pinchFallbackLastY = touch.clientY;
+          return;
+        }
+        const dx = touch.clientX - pinchFallbackLastX;
+        const dy = touch.clientY - pinchFallbackLastY;
+        pinchFallbackLastX = touch.clientX;
+        pinchFallbackLastY = touch.clientY;
+        pinchSession = panPinchSession(pinchSession, dx, dy);
+        schedulePinchPreview();
+        return;
+      }
+
+      if (ev.touches.length === 1) {
+        const touch = findTouchById(ev.touches, panTouchId) ?? ev.touches[0];
+        if (panTouchId !== touch.identifier) {
+          panTouchId = touch.identifier;
+          panStartX = touch.clientX;
+          panStartY = touch.clientY;
+          panLastX = touch.clientX;
+          panLastY = touch.clientY;
+          panLastTime = performance.now();
+          panVx = 0;
+          panVy = 0;
+          return;
+        }
+        const totalDx = touch.clientX - panStartX;
+        const totalDy = touch.clientY - panStartY;
+        if (!touchMoved && Math.hypot(totalDx, totalDy) > 6) {
+          touchMoved = true;
+        }
+        if (touchMoved) {
+          ev.preventDefault();
+          const now = performance.now();
+          const dt = now - panLastTime;
+          const stepDx = touch.clientX - panLastX;
+          const stepDy = touch.clientY - panLastY;
+          if (dt > 0) {
+            const instVx = stepDx / dt;
+            const instVy = stepDy / dt;
+            panVx = panVx * 0.4 + instVx * 0.6;
+            panVy = panVy * 0.4 + instVy * 0.6;
           }
+          panLastX = touch.clientX;
+          panLastY = touch.clientY;
+          panLastTime = now;
+          const maxTop = Math.max(0, mapH - baseHeight);
+          wrap.scrollLeft -= stepDx;
+          wrap.scrollTop = Math.max(0, Math.min(maxTop, wrap.scrollTop - stepDy));
+          applyRewind();
         }
       }
     }, { passive: false });
+
     wrap.addEventListener('touchend', (ev: TouchEvent) => {
-      if (ev.touches.length < 2) pinchDist = 0;
+      if (edgeSwipePassThrough) {
+        if (ev.touches.length === 0) edgeSwipePassThrough = false;
+        return;
+      }
+      ev.stopPropagation();
+      if (pinchSession) {
+        if (ev.touches.length >= 2) {
+          const pair = getTouchPair(ev.touches);
+          if (pair) {
+            const trackingChanged =
+              !activeTouchIds ||
+              pair[0].identifier !== activeTouchIds[0] ||
+              pair[1].identifier !== activeTouchIds[1];
+            if (trackingChanged) {
+              activeTouchIds = [pair[0].identifier, pair[1].identifier];
+              const { midX, midY, dist } = getPairMetrics(pair);
+              pinchSession = rebasePinchSession(pinchSession, midX, midY, dist);
+            }
+          }
+          return;
+        }
+        if (ev.touches.length === 1) {
+          activeTouchIds = null;
+          const touch = ev.touches[0];
+          pinchFallbackTouchId = touch.identifier;
+          pinchFallbackLastX = touch.clientX;
+          pinchFallbackLastY = touch.clientY;
+          return;
+        }
+        touchActive = false;
+        commitPinch();
+        suppressTouchClickUntil = Date.now() + 400;
+        touchMoved = false;
+        panTouchId = null;
+        return;
+      }
+
+      if (ev.touches.length === 0) {
+        touchActive = false;
+        panTouchId = null;
+        if (touchMoved) {
+          suppressTouchClickUntil = Date.now() + 400;
+          touchMoved = false;
+          startMomentum();
+        }
+      }
     }, { passive: true });
+
+    wrap.addEventListener('touchcancel', (ev: TouchEvent) => {
+      if (edgeSwipePassThrough) {
+        edgeSwipePassThrough = false;
+        return;
+      }
+      ev.stopPropagation();
+      stopMomentum();
+      const wasPinching = pinchSession !== null;
+      const wasMoved = touchMoved;
+      touchActive = false;
+      touchMoved = false;
+      panTouchId = null;
+      if (wasPinching) {
+        commitPinch();
+        suppressTouchClickUntil = Date.now() + 400;
+      } else if (wasMoved) {
+        suppressTouchClickUntil = Date.now() + 400;
+      }
+    }, { passive: true });
+
+    // Prevent iOS WebView's proprietary multi-touch zoom gestures from stealing pinch.
+    const blockGesture = (ev: Event) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+    };
+    wrap.addEventListener('gesturestart', blockGesture, { passive: false });
+    wrap.addEventListener('gesturechange', blockGesture, { passive: false });
+
+    this.mapCleanup = () => {
+      stopMomentum();
+      if (wheelRaf !== null) {
+        window.cancelAnimationFrame(wheelRaf);
+        wheelRaf = null;
+      }
+      if (pinchRaf !== null) {
+        window.cancelAnimationFrame(pinchRaf);
+        pinchRaf = null;
+      }
+      edgeSwipePassThrough = false;
+      pinchSession = null;
+      activeTouchIds = null;
+      pinchFallbackTouchId = null;
+      svg.setCssStyles({ transform: '' });
+    };
 
     // Scale follows the pane height, so clustering has to be recomputed on resize.
     let lastH = Math.round(baseHeight);
@@ -6512,6 +6888,7 @@ export class JournalCaptureView extends ItemView {
       if (this.mapResizeTimer !== null) window.clearTimeout(this.mapResizeTimer);
       this.mapResizeTimer = window.setTimeout(() => {
         this.mapResizeTimer = null;
+        if (touchActive || pinchSession !== null) return;
         // Obsidian hides a sidebar leaf rather than unmounting it, so switching
         // away fires a resize with every measurement collapsed to zero. Redrawing
         // on that would rebuild the map at the floor height, and switching back

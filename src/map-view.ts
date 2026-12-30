@@ -278,4 +278,158 @@ export function pickClusterLabels<T>(
   return result;
 }
 
+export interface MapPinchTransform {
+  zoom: number;
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
+export interface MapPinchSession {
+  layoutZoom: number;
+  gestureBaseZoom: number;
+  gestureStartDist: number;
+  worldPx: number;
+  mapH: number;
+  baseHeight: number;
+  paneW: number;
+  startScrollLeft: number;
+  startScrollTop: number;
+  originX: number;
+  originY: number;
+  current: MapPinchTransform;
+}
+
+/** Clamp zoom, vertical bounds, and horizontal world-wrap translation during pinch preview. */
+export function clampPinchTransform(
+  session: Pick<MapPinchSession, 'layoutZoom' | 'worldPx' | 'mapH' | 'baseHeight' | 'paneW' | 'startScrollLeft' | 'startScrollTop'>,
+  zoom: number,
+  rawTx: number,
+  rawTy: number,
+): MapPinchTransform {
+  const clampedZoom = Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, zoom));
+  const scale = session.layoutZoom > 0 ? clampedZoom / session.layoutZoom : 1;
+  const scaledH = session.mapH * scale;
+  const minTy = session.startScrollTop + session.baseHeight - scaledH;
+  const maxTy = session.startScrollTop;
+  const ty = minTy >= maxTy ? maxTy : Math.min(maxTy, Math.max(minTy, rawTy));
+
+  let tx = rawTx;
+  const scaledWorldPx = session.worldPx * scale;
+  if (scaledWorldPx > 0) {
+    const viewCenter = session.startScrollLeft + session.paneW / 2;
+    const half = scaledWorldPx * 0.5;
+    while (viewCenter - (tx + scaledWorldPx * 1.5) > half) {
+      tx += scaledWorldPx;
+    }
+    while (viewCenter - (tx + scaledWorldPx * 1.5) < -half) {
+      tx -= scaledWorldPx;
+    }
+  }
+
+  return { zoom: clampedZoom, scale, tx, ty };
+}
+
+/** Start a two-finger pinch session anchored at the initial midpoint in content coordinates. */
+export function beginPinchSession(params: {
+  layoutZoom: number;
+  worldPx: number;
+  mapH: number;
+  baseHeight: number;
+  paneW: number;
+  startScrollLeft: number;
+  startScrollTop: number;
+  midX: number;
+  midY: number;
+  dist: number;
+}): MapPinchSession {
+  return {
+    layoutZoom: params.layoutZoom,
+    gestureBaseZoom: params.layoutZoom,
+    gestureStartDist: Math.max(params.dist, 1),
+    worldPx: params.worldPx,
+    mapH: params.mapH,
+    baseHeight: params.baseHeight,
+    paneW: params.paneW,
+    startScrollLeft: params.startScrollLeft,
+    startScrollTop: params.startScrollTop,
+    originX: params.startScrollLeft + params.midX,
+    originY: params.startScrollTop + params.midY,
+    current: { zoom: params.layoutZoom, scale: 1, tx: 0, ty: 0 },
+  };
+}
+
+/** Re-anchor an active pinch session (e.g. 2 -> 1 -> 2 fingers or finger swap) without jumping. */
+export function rebasePinchSession(
+  session: MapPinchSession,
+  midX: number,
+  midY: number,
+  dist: number,
+): MapPinchSession {
+  const safeScale = session.current.scale > 0 ? session.current.scale : 1;
+  return {
+    ...session,
+    gestureBaseZoom: session.current.zoom,
+    gestureStartDist: Math.max(dist, 1),
+    originX: (midX + session.startScrollLeft - session.current.tx) / safeScale,
+    originY: (midY + session.startScrollTop - session.current.ty) / safeScale,
+  };
+}
+
+/** Update pinch zoom and pan translation so the anchored point follows the midpoint. */
+export function updatePinchZoom(
+  session: MapPinchSession,
+  midX: number,
+  midY: number,
+  dist: number,
+): MapPinchSession {
+  if (session.gestureStartDist <= 0 || dist <= 0) return session;
+  const rawZoom = session.gestureBaseZoom * (dist / session.gestureStartDist);
+  const clampedZoom = Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, rawZoom));
+  const scale = session.layoutZoom > 0 ? clampedZoom / session.layoutZoom : 1;
+  const rawTx = midX + session.startScrollLeft - session.originX * scale;
+  const rawTy = midY + session.startScrollTop - session.originY * scale;
+  return {
+    ...session,
+    current: clampPinchTransform(session, clampedZoom, rawTx, rawTy),
+  };
+}
+
+/** Continue panning an active pinch preview with a single remaining finger. */
+export function panPinchSession(
+  session: MapPinchSession,
+  dx: number,
+  dy: number,
+): MapPinchSession {
+  return {
+    ...session,
+    current: clampPinchTransform(
+      session,
+      session.current.zoom,
+      session.current.tx + dx,
+      session.current.ty + dy,
+    ),
+  };
+}
+
+/** Convert the final preview transform into a zoom + viewport-centre anchor for redraw. */
+export function commitPinchSession(
+  session: MapPinchSession,
+): { zoom: number; ax: number; ay: number; normX: number; normY: number } {
+  const ax = session.paneW / 2;
+  const ay = session.baseHeight / 2;
+  const safeScale = session.current.scale > 0 ? session.current.scale : 1;
+  const contentX = (ax + session.startScrollLeft - session.current.tx) / safeScale;
+  const contentY = (ay + session.startScrollTop - session.current.ty) / safeScale;
+  const normX = session.worldPx > 0 ? (((contentX / session.worldPx) % 1) + 1) % 1 : 0.5;
+  const normY = session.mapH > 0 ? Math.max(0, Math.min(1, contentY / session.mapH)) : 0.5;
+  return {
+    zoom: session.current.zoom,
+    ax,
+    ay,
+    normX,
+    normY,
+  };
+}
+
 export { WORLD_W, VIEW_TOP, VIEW_H, LAKES_PATH };

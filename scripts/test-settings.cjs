@@ -773,7 +773,8 @@ test('stats settings button occupies the existing left spacer and retains year/b
 });
 test('stats settings background is transparent until hover, scoped above host button defaults without changing focus or dimensions', () => {
   const css = assertionCss(path.join(root, 'styles.css'));
-  const base = css.match(/\.jp-stats-toolbar \.jp-stats-settings-btn\s*\{([^}]*)\}/)[1];
+  const baseBlocks = [...css.matchAll(/\.jp-stats-toolbar \.jp-stats-settings-btn\s*\{([^}]*)\}/g)].map(m => m[1]);
+  const base = baseBlocks.join('\n');
   const hover = css.match(/\.jp-stats-toolbar \.jp-stats-settings-btn:hover\s*\{([^}]*)\}/)[1];
   const focus = css.match(/\.jp-stats-toolbar \.jp-stats-settings-btn:focus-visible\s*\{([^}]*)\}/)[1];
   assert.match(base, /background:\s*transparent;/);
