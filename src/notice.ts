@@ -5,13 +5,10 @@ const EMOJI_ICON_MAP: Array<[string, string]> = [
   ['❌', 'x'],
   ['✅', 'check'],
   ['⏰', 'clock'],
-  ['🕒', 'clock'],
   ['📋', 'clipboard'],
   ['🗑️', 'trash-2'],
   ['🎙️', 'mic'],
-  ['✏️', 'pencil'],
   ['📅', 'calendar'],
-  ['🗜️', 'archive'],
 ];
 
 function parseLeadingIcon(message: string): { icon: string | null; text: string } {

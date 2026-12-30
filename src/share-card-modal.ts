@@ -382,7 +382,6 @@ export class ShareCardModal extends Modal {
       const blob = await this.resolveCurrentBlob();
       if (!blob) return;
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      notice(t('notice.imageCopied'));
       if (this.copyBtnLabel && this.copyBtnIcon) {
         this.copyBtnLabel.setText(t('shareCard.copied'));
         setIcon(this.copyBtnIcon, 'check');
@@ -411,7 +410,6 @@ export class ShareCardModal extends Modal {
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      notice(t('notice.imageSaved'));
     } catch (err) {
       notice(t('notice.imageSaveFailed', { error: err instanceof Error ? err.message : String(err) }));
     }

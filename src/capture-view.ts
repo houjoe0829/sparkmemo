@@ -2933,7 +2933,6 @@ export class JournalCaptureView extends ItemView {
     clearBtn.addEventListener('click', () => {
       this.pendingCaptureOverride = null;
       this.renderCaptureTimePill();
-      notice(t('notice.revertedToNow'));
       this.maybeRestoreMetadataHintAfterClear();
     });
   }
@@ -3571,7 +3570,6 @@ export class JournalCaptureView extends ItemView {
       return;
     }
     await this.app.vault.modify(file, next);
-    notice(t('notice.locationNameUpdated', { name }));
   }
 
   /**
@@ -3595,29 +3593,10 @@ export class JournalCaptureView extends ItemView {
     }
 
     try {
-      let originalTotal = 0;
-      let compressedTotal = 0;
-      let compressedCount = 0;
       for (const file of accepted) {
-        const result = await this.maybeCompressImage(file);
-        const saved = await this.saveImageToVault(result.blob);
+        const blob = await this.maybeCompressImage(file);
+        const saved = await this.saveImageToVault(blob);
         this.addPendingImage(saved);
-        if (result.compressed) {
-          compressedCount++;
-          originalTotal += result.originalSize;
-          compressedTotal += result.compressedSize;
-        }
-      }
-      if (compressedCount > 0) {
-        const savedPct = Math.round((1 - compressedTotal / originalTotal) * 100);
-        notice(
-          t('notice.imagesCompressed', {
-            count: String(compressedCount),
-            before: formatBytes(originalTotal),
-            after: formatBytes(compressedTotal),
-            pct: String(savedPct),
-          }),
-        );
       }
       // Capture-time/location check reads the *original* files —
       // compression can strip EXIF, but the original still carries it in
@@ -3635,11 +3614,10 @@ export class JournalCaptureView extends ItemView {
    * original file whenever compression isn't smaller or fails outright —
    * this is a size optimization, never something that should block a save.
    */
-  private async maybeCompressImage(file: File): Promise<{ blob: Blob; compressed: boolean; originalSize: number; compressedSize: number }> {
+  private async maybeCompressImage(file: File): Promise<Blob> {
     const settings = this.plugin.settings;
-    const uncompressed = { blob: file as Blob, compressed: false, originalSize: file.size, compressedSize: file.size };
-    if (!settings.imageCompressionEnabled) return uncompressed;
-    if (file.type === 'image/gif') return uncompressed;
+    if (!settings.imageCompressionEnabled) return file;
+    if (file.type === 'image/gif') return file;
 
     try {
       const bitmap = await createImageBitmap(file);
@@ -3655,7 +3633,7 @@ export class JournalCaptureView extends ItemView {
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext('2d');
-      if (!ctx) return uncompressed;
+      if (!ctx) return file;
       ctx.drawImage(bitmap, 0, 0, width, height);
       bitmap.close();
 
@@ -3679,11 +3657,11 @@ export class JournalCaptureView extends ItemView {
         blob = await new Promise<Blob | null>(resolve =>
           canvas.toBlob(resolve, outType, settings.imageCompressionQuality));
       }
-      if (!blob || blob.size >= file.size) return uncompressed;
-      return { blob, compressed: true, originalSize: file.size, compressedSize: blob.size };
+      if (!blob || blob.size >= file.size) return file;
+      return blob;
     } catch (err) {
       console.error('[Spark Memo] image compression failed, using original', err);
-      return uncompressed;
+      return file;
     }
   }
 
@@ -3781,16 +3759,10 @@ export class JournalCaptureView extends ItemView {
     this.renderMetadataHintPill();
     this.lastAppliedMetadata = { capturedAt, diffMinutes, gpsCoord };
 
-    const appliedParts: string[] = [];
     if (capturedAt) {
       const capturedDate = createMoment(capturedAt);
       this.pendingCaptureOverride = { date: capturedDate, time: formatTimeHHMM(capturedAt) };
       this.renderCaptureTimePill();
-      appliedParts.push(
-        capturedDate.isSame(createMoment(), 'day')
-          ? t('capture.metadataAppliedTime', { time: this.pendingCaptureOverride.time })
-          : t('capture.metadataAppliedTimeOtherDay', { date: capturedDate.format('YYYY-MM-DD') }),
-      );
     }
     if (gpsCoord) {
       // Use `result.location.name`, not any locally-resolved name — the user
@@ -3798,7 +3770,6 @@ export class JournalCaptureView extends ItemView {
       const finalName = result.location?.name ?? null;
       this.pendingLocation = { latitude: gpsCoord.latitude, longitude: gpsCoord.longitude, name: finalName, source: 'exif' };
       this.renderLocationPill();
-      appliedParts.push(t('capture.metadataAppliedLocation', { name: finalName ?? t('capture.coordOnly') }));
 
       // The user may have clicked "使用图片信息" while the geocode lookup was
       // still in flight — the modal resolved with `name: null` at that
@@ -3819,7 +3790,6 @@ export class JournalCaptureView extends ItemView {
         });
       }
     }
-    notice(t('notice.metadataApplied', { parts: appliedParts.join(t('capture.metadataJoiner')) }));
   }
 
   /**
@@ -8935,23 +8905,17 @@ export class JournalCaptureView extends ItemView {
       }
     }
 
-    // User-visible toast — tuned per mode so the message is unambiguous.
-    if (mode === 'memo') {
-      notice(t('notice.memoDeleted'));
-    } else if (mode === 'memo+audio') {
+    // Only surface a toast when audio cleanup did not fully succeed; normal
+    // deletions already reflect immediately in the timeline.
+    if (mode === 'memo+audio' && trashed < audioPaths.length) {
       if (missing === audioPaths.length) {
         notice(t('notice.memoDeletedAudioMissing'));
-      } else if (trashed === audioPaths.length) {
-        notice(t('notice.memoAndAudioDeleted', { count: String(trashed) }));
       } else {
         notice(t('notice.memoDeletedAudioPartial', { trashed: String(trashed), total: String(audioPaths.length) }));
       }
-    } else {
-      // audio-only
+    } else if (mode === 'audio-only' && trashed < audioPaths.length) {
       if (missing === audioPaths.length) {
         notice(t('notice.audioLinkRemovedMissing'));
-      } else if (trashed === audioPaths.length) {
-        notice(t('notice.audioDeleted', { count: String(trashed) }));
       } else {
         notice(t('notice.audioLinkRemovedPartial', { trashed: String(trashed), total: String(audioPaths.length) }));
       }
@@ -9024,7 +8988,6 @@ export class JournalCaptureView extends ItemView {
         this.renderEditingPill();
         this.autoResizeTextarea();
         this.collapseComposerAfterSubmit();
-        notice(t('notice.memoUpdated'));
         return;
       }
 
@@ -9144,10 +9107,14 @@ export class JournalCaptureView extends ItemView {
 
       // Scrolling + brief highlight of the new row happens inside
       // renderDayContent as it renders the entry matching `pendingHighlight`.
-      // A toast confirms the write for both today's and backdated entries.
+      // Normal same-day captures rely on that visual feedback; Zen mode hides
+      // the timeline and backdated entries write to another day, so both keep
+      // a toast confirmation.
       this.collapseComposerAfterSubmit();
       if (writtenDay.isSame(createMoment(), 'day')) {
-        notice(t('notice.recorded'));
+        if (this.zenMode) {
+          notice(t('notice.recorded'));
+        }
       } else {
         notice(t('notice.recordedToDate', { date: writtenDay.format('YYYY-MM-DD') }));
       }
@@ -10136,7 +10103,6 @@ class ImagePreviewModal extends Modal {
       a.remove();
       // Give the download a tick to start before revoking.
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      notice(t('notice.imageSaved'));
     } catch (e) {
       notice(t('notice.imageSaveFailed', { error: e instanceof Error ? e.message : String(e) }));
     }

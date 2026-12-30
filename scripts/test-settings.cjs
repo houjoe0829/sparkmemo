@@ -294,7 +294,7 @@ class TestMediaRecorder {
 }
 
 const runtimePerformance = { now: () => performance.now() };
-vm.runInNewContext(output, {
+const sandboxContext = {
   module: loaded, exports: loaded.exports,
   require: name => name === 'obsidian' ? obsidian : require(name),
   Buffer, URL, Blob, Event, Math: runtimeMath, Image: TestImage, document: ownerDocument, window: runtimeWindow, navigator: runtimeNavigator, MediaRecorder: TestMediaRecorder, performance: runtimePerformance,
@@ -321,7 +321,8 @@ vm.runInNewContext(output, {
     createDocumentFragment: () => new Element('fragment'),
     documentElement: { style: { setProperty() {} } },
   },
-});
+};
+vm.runInNewContext(output, sandboxContext);
 const { SparkMemoPlugin, SparkMemoSettingTab, JournalCaptureView, CalendarPickerModal, ShareCardModal, DEFAULT_SETTINGS, normalizeLanguage, setLanguage, currentLocale, t } = loaded.exports;
 const plain = value => JSON.parse(JSON.stringify(value));
 
@@ -3997,6 +3998,178 @@ test('memo bubble headings use restrained body-colored scale and compact margins
   assert.ok(findRule(['h4', 'h5', 'h6'].map(t => `${b} ${t}`).join(', ')).includes('font-size: 1em;'));
   assert.ok(findRule(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map(t => `${b} ${t}:not(:first-child)`).join(', ')).includes('margin-top: 0.75em;'));
   assert.ok(findRule(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map(t => `${b} ${t}:not(:last-child)`).join(', ')).includes('margin-bottom: 0.35em;'));
+});
+
+test('redundant success toasts are suppressed while Zen, backdated, and error notices remain', async () => {
+  const moment = require('moment');
+  const fs = require('node:fs');
+  setLanguage('zh');
+  const stripLeadingIcon = text => text.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+
+  // Normal same-day submit stays silent
+  {
+    const { view } = composer();
+    readyToWrite(view);
+    view.plugin.writeJournalEntry = async () => true;
+    notices.length = 0;
+    await view.handleSubmit();
+    assert.deepEqual(notices, []);
+  }
+
+  // Zen mode same-day submit keeps "recorded" notice
+  {
+    const { view } = composer();
+    readyToWrite(view);
+    view.applyZenMode(true);
+    view.plugin.writeJournalEntry = async () => true;
+    notices.length = 0;
+    await view.handleSubmit();
+    assert.equal(notices.length, 1);
+    assert.ok(notices[0].includes(stripLeadingIcon(t('notice.recorded'))));
+  }
+
+  // Backdated submit keeps target-date notice
+  {
+    const { view } = composer();
+    readyToWrite(view);
+    const target = moment().subtract(2, 'days');
+    view.pendingCaptureOverride = { date: target, time: '08:42' };
+    view.fullRebuild = async () => {};
+    view.plugin.writeJournalEntry = async () => true;
+    notices.length = 0;
+    await view.handleSubmit();
+    assert.equal(notices.length, 1);
+    assert.ok(notices[0].includes(target.format('YYYY-MM-DD')));
+  }
+
+  // Edit save stays silent
+  {
+    const { view } = composer();
+    readyToWrite(view);
+    view.editingEntry = { day: { date: moment(), filePath: 'Daily/today.md' }, entry: { lineIndex: 0, timestamp: '10:00', text: 'old' } };
+    view.updateEditedEntry = async () => true;
+    notices.length = 0;
+    await view.handleSubmit();
+    assert.deepEqual(notices, []);
+  }
+
+  // executeDelete: normal deletions stay silent, audio issues keep notices
+  {
+    const originalVault = runtimeWindow.app.vault;
+    const originalFileManager = runtimeWindow.app.fileManager;
+    try {
+      const noteFile = new TFile('Daily/2026-12-30.md');
+      const audio1 = new TFile('Audio/a1.webm');
+      const audio2 = new TFile('Audio/a2.webm');
+      const setupDeleteView = (filesByPath, trashImpl) => {
+        const { view } = composer();
+        view.app = {
+          vault: {
+            getAbstractFileByPath: p => filesByPath.get(p) || null,
+            read: async () => '## Memo\n- 10:00 hello ![[Audio/a1.webm]] ![[Audio/a2.webm]]\n',
+            modify: async () => {},
+          },
+          fileManager: { trashFile: trashImpl },
+        };
+        return view;
+      };
+      const day = { date: moment('2026-12-30'), filePath: noteFile.path };
+      const entry = { lineIndex: 0, timestamp: '10:00', text: 'hello ![[Audio/a1.webm]] ![[Audio/a2.webm]]' };
+
+      // memo only -> silent
+      notices.length = 0;
+      await setupDeleteView(new Map([[noteFile.path, noteFile]]), async () => {}).executeDelete(day, entry, 'memo', []);
+      assert.deepEqual(notices, []);
+
+      // memo+audio all trashed -> silent
+      notices.length = 0;
+      await setupDeleteView(new Map([[noteFile.path, noteFile], [audio1.path, audio1], [audio2.path, audio2]]), async () => {})
+        .executeDelete(day, entry, 'memo+audio', [audio1.path, audio2.path]);
+      assert.deepEqual(notices, []);
+
+      // audio-only all trashed -> silent
+      notices.length = 0;
+      await setupDeleteView(new Map([[noteFile.path, noteFile], [audio1.path, audio1], [audio2.path, audio2]]), async () => {})
+        .executeDelete(day, entry, 'audio-only', [audio1.path, audio2.path]);
+      assert.deepEqual(notices, []);
+
+      // memo+audio missing -> notice
+      notices.length = 0;
+      await setupDeleteView(new Map([[noteFile.path, noteFile]]), async () => {})
+        .executeDelete(day, entry, 'memo+audio', [audio1.path]);
+      assert.equal(notices.length, 1);
+      assert.ok(notices[0].includes(stripLeadingIcon(t('notice.memoDeletedAudioMissing'))));
+
+      // memo+audio partial -> notice
+      notices.length = 0;
+      await setupDeleteView(new Map([[noteFile.path, noteFile], [audio1.path, audio1], [audio2.path, audio2]]), async f => {
+        if (f === audio2) throw new Error('trash failed');
+      }).executeDelete(day, entry, 'memo+audio', [audio1.path, audio2.path]);
+      assert.equal(notices.length, 1);
+      assert.ok(notices[0].includes(stripLeadingIcon(t('notice.memoDeletedAudioPartial', { trashed: '1', total: '2' }))));
+
+      // audio-only missing -> notice
+      notices.length = 0;
+      await setupDeleteView(new Map([[noteFile.path, noteFile]]), async () => {})
+        .executeDelete(day, entry, 'audio-only', [audio1.path]);
+      assert.equal(notices.length, 1);
+      assert.ok(notices[0].includes(stripLeadingIcon(t('notice.audioLinkRemovedMissing'))));
+
+      // audio-only partial -> notice
+      notices.length = 0;
+      await setupDeleteView(new Map([[noteFile.path, noteFile], [audio1.path, audio1], [audio2.path, audio2]]), async f => {
+        if (f === audio2) throw new Error('trash failed');
+      }).executeDelete(day, entry, 'audio-only', [audio1.path, audio2.path]);
+      assert.equal(notices.length, 1);
+      assert.ok(notices[0].includes(stripLeadingIcon(t('notice.audioLinkRemovedPartial', { trashed: '1', total: '2' }))));
+    } finally {
+      runtimeWindow.app.vault = originalVault;
+      runtimeWindow.app.fileManager = originalFileManager;
+    }
+  }
+
+  // ImagePreviewModal.saveCurrentImage: silent on success, keeps failure notice
+  {
+    const { ImagePreviewModal } = loaded.exports;
+    const prevCreateObjectURL = URL.createObjectURL;
+    const prevRevokeObjectURL = URL.revokeObjectURL;
+    const prevCreateEl = sandboxContext.createEl;
+    const prevActiveDoc = sandboxContext.activeDocument;
+    try {
+      const dummyAnchor = { href: '', download: '', click() {}, remove() {} };
+      URL.createObjectURL = () => 'blob:mock-save';
+      URL.revokeObjectURL = () => {};
+      sandboxContext.createEl = () => dummyAnchor;
+      sandboxContext.activeDocument = { body: { appendChild() {} } };
+
+      const modal = new ImagePreviewModal({}, 'blob:test');
+      modal.currentBlob = async () => new Blob(['png']);
+      notices.length = 0;
+      await modal.saveCurrentImage();
+      assert.deepEqual(notices, []);
+
+      modal.currentBlob = async () => { throw new Error('SAVE_BOOM_901'); };
+      notices.length = 0;
+      await modal.saveCurrentImage();
+      assert.equal(notices.length, 1);
+      assert.ok(notices[0].includes('SAVE_BOOM_901'));
+    } finally {
+      URL.createObjectURL = prevCreateObjectURL;
+      URL.revokeObjectURL = prevRevokeObjectURL;
+      sandboxContext.createEl = prevCreateEl;
+      sandboxContext.activeDocument = prevActiveDoc;
+    }
+  }
+
+  // share-card-modal.ts: no duplicate copy/save success toasts; inline copied feedback & failure notices remain
+  {
+    const shareModalSrc = fs.readFileSync(path.join(root, 'src/share-card-modal.ts'), 'utf8');
+    assert.ok(!shareModalSrc.includes("notice(t('notice.imageCopied'))"));
+    assert.ok(!shareModalSrc.includes("notice(t('notice.imageSaved'))"));
+    assert.ok(shareModalSrc.includes("this.copyBtnLabel.setText(t('shareCard.copied'))"));
+    assert.ok(shareModalSrc.includes("notice(t('notice.imageCopyFailed'"));
+    assert.ok(shareModalSrc.includes("notice(t('notice.imageSaveFailed'"));
+  }
 });
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

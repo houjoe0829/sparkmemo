@@ -58,7 +58,7 @@
 - **条目解析**：[section.ts](../../src/section.ts) 的 `parseJournalEntries()` 把 section 文本拆成 `{ timestamp, content, lineRange }` 结构，供时间线渲染。
 - **追加/编辑/删除**：`section.ts` 提供 `appendToJournalSection` / 编辑与删除辅助函数，capture-view 直接调用；写入前先 `findSection` 确保 heading 存在，不存在时会自动补 heading。
 - **候选补全**：见下方独立小节。
-- **Notice 提示**：所有 toast 走 [notice.ts](../../src/notice.ts) 的封装，图标改用 lucide（见 `12490cf`）。
+- **Notice 提示**：所有 toast 走 [notice.ts](../../src/notice.ts) 的封装，图标改用 lucide（见 `12490cf`）。常规成功操作（普通模式提交、编辑保存、正常删除 memo 与录音、静默图片压缩、EXIF 元数据应用或清除、时间线地名刷新、分享图复制与图片下载保存）直接靠界面反馈不再弹 Toast；Zen 模式提交、跨日补记、错误、限制拦截、删录音异常及批量操作汇总保留 Toast。
 
 ## 提及与标签补全
 
