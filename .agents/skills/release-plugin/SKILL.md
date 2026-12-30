@@ -13,8 +13,8 @@ description: 给 Spark Memo 发一个新版本，从商店 lint 预检、升版�
 
 - tag 一旦推到远端就不能改指向。商店 review 认死第一次看到的 SHA，force-push 也不会重跑。Release 有问题就跳下一个版本号重发，不要在原版本号上打补丁。
 - 三处版本号必须完全一致：`manifest.json`、`package.json`、`versions.json`。tag 名是纯版本号，不带 `v` 前缀。
-- 本地先运行 `npm run lint`，按官方推荐规则检查插件源码，不自动修复、不关闭规则或调整级别。步骤一的 Review branch 仍不能省，本地与社区的规则版本和环境可能不同。
-- 只有 Error 阻断审核，Warning 不阻断。不要为了消 Warning 在发版里改代码。
+- 本地预检必须按与云端 `build-attest.yml` 相同的标准执行 `npx --no-install eslint src --max-warnings=0 && node scripts/check-css.cjs` 及全部回归测试，不关闭规则或降低级别；本地 ESLint 出现任何 Error 或 Warning 都必须先在打 tag 前修复并推送到 `main`，否则云端来源证明构建会因 `--max-warnings=0` 失败而烧掉版本号。步骤一的 Review branch 仍不能省，本地与社区的规则版本和环境可能不同。
+- 社区商店 Review branch 结果里只有 Error 阻断审核，社区端单独报出的 Warning 不阻断，不为清空社区端额外 Warning 临时改发版代码。
 
 ## 步骤
 
@@ -29,7 +29,7 @@ description: 给 Spark Memo 发一个新版本，从商店 lint 预检、升版�
    git log $(git describe --tags --abbrev=0)..HEAD --oneline
    ```
    清单为空说明没有可发的改动，直接告诉用户并停止。
-3. 运行 `npm run lint`，核对本地 Error；Warning 不阻断本地命令。
+3. 串行运行 `npx --no-install eslint src --max-warnings=0 && node scripts/check-css.cjs` 与全部回归测试（`node --test --test-concurrency=1 scripts/*.test.cjs scripts/test-settings.cjs`），确保本地 0 Error、0 Warning 且测试全通过；如有告警，先经确认修复并推送到 `main`，再请用户跑商店预审。
 4. 请用户在商店管理页对本次待发布的目标代码运行「Review branch」，并提供结果。在取得结果且确认没有 Error 前，必须停止，不得升版本号、推送版本标签或创建 Release。本地检查、GitHub 构建通过及用户授权发版，均不能替代商店预审。
 
 ### 二、确定版本号
