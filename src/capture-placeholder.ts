@@ -77,7 +77,7 @@ export class CapturePlaceholder {
     if (this.textarea.placeholder !== phrase) this.textarea.placeholder = phrase;
     if (this.text.textContent !== phrase) this.text.textContent = phrase;
     let hidden = !phrase || !!this.textarea.value || this.composing || !this.allowed()
-      || this.textarea.ownerDocument.activeElement === this.textarea || this.inView === false
+      || this.inView === false
       || this.textarea.ownerDocument.visibilityState === 'hidden';
     if (!hidden) {
       const rect = this.textarea.getBoundingClientRect();

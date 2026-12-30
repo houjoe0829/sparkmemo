@@ -126,6 +126,7 @@ const dictionary: TranslationDictionary = {
   "capture.relativeYesterday": " · 昨日",
   "capture.noMemoYet": "まだメモがありません",
   "capture.loadedToEarliest": "最初のメモまで読み込みました",
+  "capture.onThisDayPill": "過去の今日 · {{count}} 件",
   "search.searchJournal": "メモを検索",
   "search.searchJournalPlaceholder": "メモを検索…",
   "search.randomMemo": "ランダムなメモを表示",

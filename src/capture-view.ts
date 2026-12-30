@@ -335,6 +335,14 @@ export class JournalCaptureView extends ItemView {
   private pendingConflicts: Array<{ conflictFile: TFile; primaryFile: TFile }> = [];
   private conflictScanTimer: number | null = null;
   private isMergingConflicts = false;
+  private onThisDayBarEl!: HTMLElement;
+  private onThisDayPillTextEl!: HTMLElement;
+  private onThisDayCount = 0;
+  private onThisDayPaths = new Set<string>();
+  private onThisDayRefreshTimer: number | null = null;
+  private onThisDayRefreshVersion = 0;
+  private composerFocused = false;
+  private composerBlurTimer: number | null = null;
   private dayNavEl!: HTMLElement;
   private prevDayBtn!: HTMLButtonElement;
   private nextDayBtn!: HTMLButtonElement;
@@ -617,10 +625,43 @@ export class JournalCaptureView extends ItemView {
     this.setupCapturePlaceholder();
     this.restoreSavedDraft();
     this.buildConflictBanner(this.capturePaneEl);
+    this.buildOnThisDayBar();
     this.buildTimeline(this.capturePaneEl);
+    this.syncTimelineLayoutMode();
+    this.registerDomEvent(this.inputCardEl, 'click', (e: MouseEvent) => {
+      if (!this.inputCardEl.hasClass('jp-capture-card--compact')) return;
+      const target = e.target;
+      if (target instanceof HTMLElement && target.closest('button')) return;
+      this.focusComposer();
+    });
+    this.registerDomEvent(this.inputCardEl, 'focusin', () => {
+      if (typeof this.composerBlurTimer === 'number') {
+        window.clearTimeout(this.composerBlurTimer);
+        this.composerBlurTimer = null;
+      }
+      if (!this.composerFocused) {
+        this.composerFocused = true;
+        this.syncComposerCompactState();
+      }
+    });
+    this.registerDomEvent(this.inputCardEl, 'focusout', () => {
+      if (typeof this.composerBlurTimer === 'number') {
+        window.clearTimeout(this.composerBlurTimer);
+      }
+      this.composerBlurTimer = window.setTimeout(() => {
+        this.composerBlurTimer = null;
+        const active = this.inputCardEl?.ownerDocument?.activeElement ?? null;
+        const stillInside = active !== null && this.inputCardEl.contains(active);
+        if (this.composerFocused !== stillInside) {
+          this.composerFocused = stillInside;
+          this.syncComposerCompactState();
+        }
+      }, 0);
+    });
     this.buildZenExitButton(root as HTMLElement);
     // Apply before the first async render so a remembered Zen view never flashes the tabs.
     this.applyZenMode(this.plugin.settings.captureZenMode === true);
+    this.syncComposerCompactState();
     this.registerDomEvent(root as HTMLElement, 'keydown', (e: KeyboardEvent) => {
       this.handleZenEscape(e);
     });
@@ -648,6 +689,9 @@ export class JournalCaptureView extends ItemView {
           this.scheduleTagIndexRefresh();
           this.threadIndex = null;
           this.scheduleThreadIndexRefresh();
+          if (this.isPotentialOnThisDayFile(file)) {
+            this.scheduleOnThisDayRefresh();
+          }
         }
       }),
     );
@@ -657,6 +701,7 @@ export class JournalCaptureView extends ItemView {
         if (file instanceof TFile && file.extension === 'md') {
           this.scheduleFullRebuild();
           this.scheduleConflictScan();
+          this.scheduleOnThisDayRefresh();
           this.markStatsDirtyForFile(file);
           this.scheduleStatsRefresh();
           this.locationIndex = null;
@@ -676,6 +721,7 @@ export class JournalCaptureView extends ItemView {
         }
         if (file instanceof TFile && file.extension === 'md') {
           this.scheduleConflictScan();
+          this.scheduleOnThisDayRefresh();
           this.markStatsDirtyForFile(file);
           this.scheduleStatsRefresh();
           this.locationIndex = null;
@@ -695,6 +741,7 @@ export class JournalCaptureView extends ItemView {
       this.app.vault.on('rename', (file) => {
         if (file instanceof TFile && file.extension === 'md') {
           this.scheduleConflictScan();
+          this.scheduleOnThisDayRefresh();
           this.locationIndex = null;
           this.invalidateZenBackdrop();
           this.dirtyYears = null;
@@ -708,6 +755,7 @@ export class JournalCaptureView extends ItemView {
     this.dateRolloverClosed = false;
     this.setupDateRolloverWatcher();
     await this.fullRebuild();
+    void this.refreshOnThisDayEntry();
     this.setupIntersectionObserver();
     this.setupMobileToolbarAutoHide();
 
@@ -765,6 +813,15 @@ export class JournalCaptureView extends ItemView {
     if (this.conflictScanTimer !== null) {
       window.clearTimeout(this.conflictScanTimer);
       this.conflictScanTimer = null;
+    }
+    this.onThisDayRefreshVersion = (this.onThisDayRefreshVersion ?? 0) + 1;
+    if (typeof this.onThisDayRefreshTimer === 'number') {
+      window.clearTimeout(this.onThisDayRefreshTimer);
+      this.onThisDayRefreshTimer = null;
+    }
+    if (typeof this.composerBlurTimer === 'number') {
+      window.clearTimeout(this.composerBlurTimer);
+      this.composerBlurTimer = null;
     }
     if (this.intersectionObs) {
       this.intersectionObs.disconnect();
@@ -1008,7 +1065,10 @@ export class JournalCaptureView extends ItemView {
     return btn;
   }
 
-  private switchTab(tab: 'capture' | 'stats' | 'search' | 'location' | 'tag') {
+  private switchTab(
+    tab: 'capture' | 'stats' | 'search' | 'location' | 'tag',
+    options?: { focusSearchInput?: boolean; rerollRandom?: boolean },
+  ) {
     if (this.zenMode && tab !== 'capture') return;
     const wasInThread = this.activeThreadKey !== null;
     if (wasInThread) {
@@ -1023,6 +1083,8 @@ export class JournalCaptureView extends ItemView {
     }
     const prevTab = wasInThread ? null : this.currentTab;
     this.currentTab = tab;
+    this.updateOnThisDayBarVisibility();
+    this.syncTimelineLayoutMode();
     if (tab !== 'capture') this.setCardHovered(false);
     // Any navigation other than "into the tag tab" drops the remembered origin.
     if (tab !== 'tag') this.tagReturnTab = null;
@@ -1056,6 +1118,14 @@ export class JournalCaptureView extends ItemView {
       this.searchActive = true;
 
       if (prevTab !== 'search') {
+        const focusSearchInput = options?.focusSearchInput ?? false;
+        const rerollRandom = options?.rerollRandom ?? true;
+        if (!focusSearchInput) {
+          const active = this.searchInputEl?.ownerDocument?.activeElement as { blur?: () => void } | null | undefined;
+          if (active && active !== this.searchInputEl && typeof active.blur === 'function') {
+            active.blur();
+          }
+        }
         this.searchInputEl.value = this.searchQuery;
         this.updateSearchActionBtn();
         if (this.searchQuery.length === 0) {
@@ -1064,11 +1134,13 @@ export class JournalCaptureView extends ItemView {
           this.exhausted = false;
           this.searchFileQueue = [];
           this.searchCursor = 0;
-          void this.showSearchRewind({ rerollRandom: true });
+          void this.showSearchRewind({ rerollRandom });
         } else {
           void this.runSearch(this.searchQuery);
         }
-        window.setTimeout(() => this.searchInputEl.focus(), 50);
+        if (focusSearchInput) {
+          window.setTimeout(() => this.searchInputEl.focus(), 50);
+        }
       }
     } else if (tab === 'capture') {
       this.capturePaneEl.show();
@@ -1084,6 +1156,7 @@ export class JournalCaptureView extends ItemView {
       if (prevTab !== 'capture') {
         if (!this.editingEntry) this.reconcileCurrentDay();
         void this.fullRebuild();
+        void this.refreshOnThisDayEntry();
       }
     } else if (tab === 'location') {
       this.capturePaneEl.show();
@@ -4250,6 +4323,7 @@ export class JournalCaptureView extends ItemView {
       }
       if (enabled) this.pendingHighlight = null;
       this.zenBackdrop?.setActive(enabled);
+      this.syncComposerCompactState();
     };
     if (animate) this.zenTransition = runZenTransition(root, this.inputCardEl,
       [this.tabBarEl, this.timelineScrollEl].filter(Boolean), enabled, update, this.zenTransition);
@@ -4289,6 +4363,30 @@ export class JournalCaptureView extends ItemView {
       && this.inputCardEl.contains(this.textareaEl.ownerDocument.activeElement)) this.focusComposer();
   }
 
+  private syncTimelineLayoutMode(): void {
+    if (!this.timelineEl) return;
+    const isFeed = this.currentTab === 'capture' && this.activeThreadKey === null;
+    this.timelineEl.toggleClass('jp-timeline--feed', isFeed);
+  }
+
+  private syncComposerCompactState(): void {
+    if (!this.inputCardEl || !this.textareaEl) return;
+    const hasContent =
+      this.textareaEl.value.trim().length > 0 ||
+      this.pendingImages.length > 0 ||
+      this.pendingAudio.length > 0 ||
+      this.pendingFiles.length > 0 ||
+      this.pendingLocation !== null ||
+      this.pendingCaptureOverride !== null ||
+      this.pendingFollowUp !== null ||
+      this.editingEntry !== null ||
+      this.recordingBusy ||
+      this.isSubmitting ||
+      this.zenMode;
+    const compact = !this.composerFocused && !hasContent;
+    this.inputCardEl.toggleClass('jp-capture-card--compact', compact);
+  }
+
   private refreshSubmitState() {
     this.capturePlaceholder?.sync();
     const hasContent = this.textareaEl.value.trim().length > 0
@@ -4300,6 +4398,7 @@ export class JournalCaptureView extends ItemView {
       this.submitBtn.toggleClass('jp-capture-submit--disabled', disabled);
       this.submitBtn.disabled = disabled;
     }
+    this.syncComposerCompactState();
   }
 
   private autoResizeTextarea(allowShrink = true) {
@@ -4936,6 +5035,7 @@ export class JournalCaptureView extends ItemView {
         this.renderStatsContent();
       }
     }
+    void this.refreshOnThisDayEntry();
 
     return true;
   }
@@ -4981,6 +5081,127 @@ export class JournalCaptureView extends ItemView {
     // Land on the top of the day (its date header) rather than wherever the
     // previous day happened to leave the scroll position.
     if (this.timelineScrollEl) this.timelineScrollEl.scrollTop = options?.preserveScroll ? prevScroll : 0;
+  }
+
+  // ── On-this-day home entry pill ────────────────────────────────────────
+
+  private buildOnThisDayBar(): void {
+    this.onThisDayBarEl = createDiv({
+      cls: 'jp-on-this-day-bar jp-on-this-day-bar--hidden',
+    });
+
+    const pillBtn = this.onThisDayBarEl.createEl('button', {
+      cls: 'jp-on-this-day-pill',
+      attr: { type: 'button' },
+    });
+
+    const iconEl = pillBtn.createSpan({ cls: 'jp-on-this-day-pill-icon' });
+    setIcon(iconEl, 'history');
+
+    this.onThisDayPillTextEl = pillBtn.createSpan({ cls: 'jp-on-this-day-pill-text' });
+
+    const chevronEl = pillBtn.createSpan({ cls: 'jp-on-this-day-pill-chevron' });
+    setIcon(chevronEl, 'chevron-right');
+
+    pillBtn.addEventListener('click', () => {
+      this.openOnThisDayFromCapture();
+    });
+  }
+
+  private isPotentialOnThisDayFile(file: TFile): boolean {
+    if (this.onThisDayPaths?.has(file.path)) return true;
+    const today = safeTodayMoment();
+    if (!today) return false;
+    const fileDate = getDateFromFile(file, 'day');
+    if (!fileDate || !fileDate.isValid()) return false;
+    return (
+      fileDate.year() < today.year() &&
+      fileDate.month() === today.month() &&
+      fileDate.date() === today.date()
+    );
+  }
+
+  private scheduleOnThisDayRefresh(): void {
+    if (typeof this.onThisDayRefreshTimer === 'number') {
+      window.clearTimeout(this.onThisDayRefreshTimer);
+    }
+    this.onThisDayRefreshTimer = window.setTimeout(() => {
+      this.onThisDayRefreshTimer = null;
+      void this.refreshOnThisDayEntry();
+    }, 300);
+  }
+
+  private updateOnThisDayBarVisibility(): void {
+    if (!this.onThisDayBarEl) return;
+    const shouldShow =
+      this.currentTab === 'capture' &&
+      this.activeThreadKey === null &&
+      this.onThisDayCount > 0;
+    this.onThisDayBarEl.toggleClass('jp-on-this-day-bar--hidden', !shouldShow);
+    if (this.onThisDayCount > 0 && this.onThisDayPillTextEl) {
+      this.onThisDayPillTextEl.setText(
+        t('capture.onThisDayPill', { count: String(this.onThisDayCount) }),
+      );
+    }
+  }
+
+  private async refreshOnThisDayEntry(): Promise<void> {
+    if (!this.onThisDayBarEl) return;
+    const version = (this.onThisDayRefreshVersion = (this.onThisDayRefreshVersion ?? 0) + 1);
+
+    if (!appHasDailyNotesPluginLoaded()) {
+      this.onThisDayCount = 0;
+      this.onThisDayPaths?.clear();
+      this.updateOnThisDayBarVisibility();
+      return;
+    }
+
+    const today = safeTodayMoment();
+    if (!today) {
+      this.onThisDayCount = 0;
+      this.onThisDayPaths?.clear();
+      this.updateOnThisDayBarVisibility();
+      return;
+    }
+    const candidates = this.collectPastDailyNotes(today);
+    const onThisDayCandidates = selectOnThisDayItems(candidates, today, item => item.date);
+
+    let totalCount = 0;
+    const paths = new Set<string>();
+    for (const item of onThisDayCandidates) {
+      if (this.onThisDayRefreshVersion !== version) return;
+      try {
+        const entries = await this.readEntriesFromFile(item.file);
+        if (this.onThisDayRefreshVersion !== version) return;
+        if (entries.length > 0) {
+          totalCount += entries.length;
+          paths.add(item.file.path);
+        }
+      } catch (err) {
+        console.error('[Spark Memo] on-this-day home entry read failed', err);
+      }
+    }
+
+    if (this.onThisDayRefreshVersion !== version) return;
+    this.onThisDayCount = totalCount;
+    this.onThisDayPaths = paths;
+    this.updateOnThisDayBarVisibility();
+  }
+
+  private openOnThisDayFromCapture(): void {
+    // Drop focus before switching so mobile does not keep or open the soft keyboard.
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    this.searchQuery = '';
+    if (this.searchInputEl) {
+      this.searchInputEl.value = '';
+    }
+    this.updateSearchActionBtn();
+    this.switchTab('search', { rerollRandom: false });
+    if (this.timelineScrollEl) {
+      this.timelineScrollEl.scrollTop = 0;
+    }
   }
 
   // ── Conflict copy banner & safe merge ──────────────────────────────────
@@ -5346,6 +5567,18 @@ export class JournalCaptureView extends ItemView {
     headerText.createDiv({ cls: 'jp-timeline-header-sub', text: headerLabel.subtitle });
     this.buildDayNavControls(headerCard);
     this.updateDayNavState();
+
+    const today = safeTodayMoment();
+    if (
+      this.currentTab === 'capture' &&
+      this.activeThreadKey === null &&
+      this.onThisDayBarEl &&
+      today &&
+      day.date.isSame(today, 'day')
+    ) {
+      day.el.appendChild(this.onThisDayBarEl);
+      this.updateOnThisDayBarVisibility();
+    }
 
     if (entries.length === 0) {
       // The input box always writes to today, so the "写点什么吧" nudge only
@@ -6951,7 +7184,9 @@ export class JournalCaptureView extends ItemView {
     this.searchInputEl.value = '';
     this.searchQuery = '';
     this.updateSearchActionBtn();
-    this.searchInputEl.focus();
+    if (!Platform.isMobile) {
+      this.searchInputEl.focus();
+    }
     void this.showSearchRewind({ rerollRandom: false });
   }
 
@@ -7559,6 +7794,8 @@ export class JournalCaptureView extends ItemView {
       };
     }
     this.activeThreadKey = threadKey;
+    this.updateOnThisDayBarVisibility();
+    this.syncTimelineLayoutMode();
     this.searchActive = false;
     this.showingSearchRewind = false;
     this.setCardHovered(false);
@@ -7670,6 +7907,8 @@ export class JournalCaptureView extends ItemView {
 
     const targetTab = state?.tab ?? this.currentTab;
     this.currentTab = targetTab;
+    this.updateOnThisDayBarVisibility();
+    this.syncTimelineLayoutMode();
     this.captureTabBtn?.toggleClass('is-active', targetTab === 'capture');
     this.searchTabBtn?.toggleClass('is-active', targetTab === 'search');
     this.statsTabBtn?.toggleClass('is-active', targetTab === 'stats');

@@ -124,6 +124,7 @@ const en = {
   "capture.relativeYesterday": " · Yesterday",
   "capture.noMemoYet": "No memos yet",
   "capture.loadedToEarliest": "— Loaded to the earliest memo —",
+  "capture.onThisDayPill": "On this day · {{count}}",
   "search.searchJournal": "Search memos",
   "search.searchJournalPlaceholder": "Search memos…",
   "search.randomMemo": "Show a random memo",

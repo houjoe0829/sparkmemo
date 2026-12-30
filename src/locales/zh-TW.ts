@@ -126,6 +126,7 @@ const dictionary: TranslationDictionary = {
   "capture.relativeYesterday": " · 昨天",
   "capture.noMemoYet": "還沒有 memo",
   "capture.loadedToEarliest": "已載入到最早的 memo",
+  "capture.onThisDayPill": "往年今日 · {{count}} 條",
   "search.searchJournal": "搜尋 memo",
   "search.searchJournalPlaceholder": "搜尋 memo…",
   "search.randomMemo": "隨機看一篇 Memo",

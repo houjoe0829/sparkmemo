@@ -37,7 +37,7 @@
 
   /* Pill shape */
   padding: 2px 9px;
-  border-radius: 99px;
+  border-radius: var(--jp-radius-pill, 999px);
 
   /* Spacing before the journal text */
   margin-right: 6px;
@@ -93,6 +93,9 @@
   --jp-tl-dot-ring: color-mix(in srgb, var(--jp-tl-dot) 35%, transparent);
 
   --jp-pane-pad: 12px;
+  --jp-radius-lg: 12px;
+  --jp-radius-md: 8px;
+  --jp-radius-pill: 999px;
 
   display: flex;
   flex-direction: column;
@@ -159,6 +162,7 @@
 /* The mobile leaf already stops above the keyboard. The view removes the
    host's duplicate inline bottom inset while open, leaving CSS to control it. */
 .is-mobile .jp-capture-root {
+  --jp-pane-pad: 16px;
   padding-bottom: 0;
 }
 .is-mobile .jp-timeline-scroll {
@@ -216,7 +220,7 @@
   border: none;
   background: transparent;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -229,7 +233,7 @@
 .jp-capture-card {
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 12px;
+  border-radius: var(--jp-radius-lg, 12px);
   padding: 14px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
@@ -452,7 +456,7 @@
   border-width: 1px;
   border-style: solid;
   border-color: var(--tag-border-color, color-mix(in srgb, var(--interactive-accent) 16%, transparent));
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   background-color: var(--tag-background, color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary)));
   color: var(--tag-color, var(--text-accent));
   font-family: inherit;
@@ -522,7 +526,7 @@
   overflow-y: auto;
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--jp-radius-lg, 12px);
   box-shadow: var(--shadow-s);
   padding: 4px;
 }
@@ -531,7 +535,7 @@
 }
 .jp-tag-suggest-item {
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--jp-radius-md, 8px);
   font-size: 13px;
   color: var(--text-normal);
   cursor: pointer;
@@ -664,7 +668,7 @@
   height: 30px;
   min-width: 30px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   color: var(--text-muted);
   cursor: pointer;
   opacity: 0;
@@ -793,7 +797,7 @@
 .jp-capture-attachment-thumb-img {
   width: 100%;
   height: 100%;
-  border-radius: 10px;
+  border-radius: var(--jp-radius-md, 8px);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 18%, transparent);
   cursor: zoom-in;
@@ -853,7 +857,7 @@
   gap: 6px;
   height: 56px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: var(--jp-radius-md, 8px);
   background: color-mix(in srgb, var(--jp-tl-dot) 10%, var(--background-primary));
   border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 18%, transparent);
   color: var(--jp-tl-dot);
@@ -886,7 +890,7 @@
   max-width: min(260px, 100%);
   height: 56px;
   padding: 0 34px 0 12px;
-  border-radius: 10px;
+  border-radius: var(--jp-radius-md, 8px);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   color: var(--text-normal);
@@ -936,7 +940,7 @@
   max-width: 100%;
   padding: 10px 14px;
   margin: 4px 0;
-  border-radius: 8px;
+  border-radius: var(--jp-radius-md, 8px);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   color: var(--text-normal);
@@ -985,7 +989,7 @@
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   background: color-mix(in srgb, var(--jp-tl-dot) 12%, var(--background-primary));
   border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 26%, transparent);
   color: var(--jp-tl-dot);
@@ -1032,7 +1036,7 @@
   height: auto;
   min-height: 0;
   line-height: normal;
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   background: color-mix(in srgb, var(--jp-tl-dot) 12%, var(--background-primary));
   border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 26%, transparent);
   color: var(--jp-tl-dot);
@@ -1062,7 +1066,7 @@
   height: auto;
   min-height: 0;
   line-height: 1.3;
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   background: color-mix(in srgb, var(--jp-tl-dot) 12%, var(--background-primary));
   border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 26%, transparent);
   color: var(--jp-tl-dot);
@@ -1158,7 +1162,7 @@
   gap: 8px;
   margin-top: 8px;
   padding: 10px;
-  border-radius: 12px;
+  border-radius: var(--jp-radius-lg, 12px);
   background: var(--background-secondary);
   transition: opacity 0.25s ease, transform 0.25s ease;
   transform-origin: top center;
@@ -1535,7 +1539,7 @@
   position: relative;
   background: color-mix(in srgb, var(--jp-tl-dot) 6%, var(--background-primary));
   border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 14%, transparent);
-  border-radius: 12px;
+  border-radius: var(--jp-radius-lg, 12px);
   padding: 10px 14px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   font-size: 13.5px;
@@ -1656,7 +1660,7 @@
   border: none;
   background: transparent;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -1675,7 +1679,7 @@
   border: none;
   background: transparent;
   color: var(--text-faint);
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   cursor: pointer;
   margin-left: auto;
   transition: color 0.15s ease, background-color 0.15s ease;
@@ -1797,7 +1801,7 @@
   height: 96px;
   aspect-ratio: 1 / 1;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   margin-top: 6px;
 }
 .jp-timeline-bubble .internal-embed {
@@ -1979,7 +1983,7 @@
   max-width: 26px;
   max-height: 26px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
 }
 
 .jp-day-nav-btn.jp-day-nav-btn.jp-day-nav-btn svg {
@@ -2021,7 +2025,7 @@
   justify-content: center;
   gap: 6px;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: var(--jp-radius-md, 8px);
   font-size: 12.5px;
   color: var(--text-muted);
   cursor: pointer;
@@ -2089,7 +2093,7 @@
   gap: 8px;
   padding: 10px 12px;
   background: var(--background-secondary);
-  border-radius: 8px;
+  border-radius: var(--jp-radius-md, 8px);
   border: 1px solid var(--background-modifier-border);
 }
 .jp-delete-confirm-preview .jp-timestamp {
@@ -2107,7 +2111,7 @@
 .jp-delete-confirm-audio {
   padding: 10px 12px;
   background: color-mix(in srgb, var(--text-error, #e26d6d) 8%, var(--background-secondary));
-  border-radius: 8px;
+  border-radius: var(--jp-radius-md, 8px);
   border: 1px solid color-mix(in srgb, var(--text-error, #e26d6d) 22%, transparent);
 }
 .jp-delete-confirm-audio-label {
@@ -2135,7 +2139,7 @@
 .jp-delete-confirm-cancel,
 .jp-delete-confirm-confirm {
   padding: 6px 16px;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   font-size: 13px;
   cursor: pointer;
 }
@@ -2241,7 +2245,7 @@
   max-width: 28px;
   max-height: 28px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   -webkit-appearance: none;
   appearance: none;
 }
@@ -2287,7 +2291,7 @@
   width: 100%;
   aspect-ratio: 1 / 1;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: var(--jp-radius-md, 8px);
   cursor: pointer;
   color: var(--text-normal);
 }
@@ -2350,7 +2354,7 @@
   color: var(--jp-tl-dot);
   font-size: 13px;
   font-weight: 600;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   cursor: pointer;
 }
 .jp-cal-today-btn:hover {
@@ -2361,7 +2365,7 @@
   max-width: 96vw;
   max-height: 96vh;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--jp-radius-md, 8px);
   cursor: zoom-out;
   transform-origin: center center;
   transition: transform 0.05s linear;
@@ -2375,7 +2379,7 @@
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 12px;
-  border-radius: 12px;
+  border-radius: var(--jp-radius-pill, 999px);
   background: rgba(0, 0, 0, 0.45);
   color: #fff;
   font-size: 13px;
@@ -2404,7 +2408,7 @@
 .jp-image-metadata-retry-btn {
   margin-left: 6px;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   font-size: 12px;
   cursor: pointer;
 }
@@ -2417,7 +2421,7 @@
 .jp-image-time-confirm-cancel,
 .jp-image-time-confirm-confirm {
   padding: 6px 16px;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   font-size: 13px;
   cursor: pointer;
 }
@@ -2441,9 +2445,9 @@
   align-items: center;
   gap: 6px;
   margin: -4px 0 10px;
-  padding: 6px 10px;
+  padding: 7px 12px;
   background: var(--background-secondary);
-  border-radius: 8px;
+  border-radius: var(--jp-radius-lg, 12px);
   border: 1px solid var(--background-modifier-border);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -2508,7 +2512,7 @@
   padding: 0;
   border: none;
   box-shadow: none;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   -webkit-appearance: none;
   appearance: none;
 }
@@ -2549,7 +2553,7 @@
   padding: 0;
   border: none;
   box-shadow: none;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   -webkit-appearance: none;
   appearance: none;
 }
@@ -2573,9 +2577,9 @@
   align-items: center;
   gap: 6px;
   margin: -4px 0 10px;
-  padding: 6px 10px;
+  padding: 7px 12px;
   background: var(--background-secondary);
-  border-radius: 8px;
+  border-radius: var(--jp-radius-lg, 12px);
   border: 1px solid var(--background-modifier-border);
 }
 .jp-location-back-btn {
@@ -2584,7 +2588,7 @@
   border: none;
   background: transparent;
   color: var(--text-muted);
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   cursor: pointer;
   transition: color 0.15s ease, background-color 0.15s ease;
 }
@@ -2767,7 +2771,7 @@
   height: 28px;
   min-width: 28px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: var(--jp-radius-md, 8px);
   border: 1px solid var(--background-modifier-border);
   background: color-mix(in srgb, var(--background-primary) 88%, transparent);
   color: var(--text-normal);
@@ -2836,7 +2840,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   cursor: pointer;
@@ -2865,7 +2869,7 @@
   font-size: 11px;
   color: var(--text-muted);
   background: var(--background-modifier-border);
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   padding: 1px 8px;
 }
 .jp-tag-list {
@@ -2904,7 +2908,7 @@
 .jp-tag-item--parent .jp-tag-item-chevron {
   width: 18px;
   height: 18px;
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   background: color-mix(in srgb, var(--jp-tl-dot) 22%, transparent);
   color: var(--jp-tl-dot);
 }
@@ -2920,7 +2924,7 @@
 .jp-tag-rename-input {
   width: 100%;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
   color: var(--text-normal);
@@ -3112,7 +3116,7 @@
   gap: 4px;
   padding: 2px 4px;
   background: var(--background-secondary);
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
 }
 .jp-stats-year-btn {
   display: inline-flex;
@@ -3176,7 +3180,7 @@
   padding: 12px 14px;
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 12px;
+  border-radius: var(--jp-radius-lg, 12px);
 }
 .jp-stats-hero-top {
   padding-bottom: 10px;
@@ -3265,7 +3269,7 @@
   padding: 14px 16px;
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
-  border-radius: 12px;
+  border-radius: var(--jp-radius-lg, 12px);
 }
 .jp-stats-heatmap-header {
   display: flex;
@@ -3464,6 +3468,15 @@
   visibility: hidden;
 }
 /* Settings navigation mirrors RSS Dashboard without styling other plugins. */
+.jp-settings {
+  --jp-radius-lg: 12px;
+  --jp-radius-md: 8px;
+  --jp-radius-pill: 999px;
+}
+.jp-settings .jp-settings-tab-content input[type="text"],
+.jp-settings .jp-settings-tab-content select.dropdown {
+  border-radius: var(--jp-radius-md, 8px);
+}
 .jp-settings .jp-settings-tab-bar {
   display: flex;
   gap: 8px;
@@ -3577,7 +3590,7 @@
   height: 38px;
   padding: 0;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: var(--jp-radius-md, 8px);
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
   color: var(--text-normal);
@@ -3711,7 +3724,7 @@
 .jp-settings-preview {
   margin-top: 24px;
   padding: 16px;
-  border-radius: 8px;
+  border-radius: var(--jp-radius-lg, 12px);
   background: var(--background-secondary);
   display: flex;
   align-items: center;
@@ -3798,7 +3811,8 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   .jp-capture-plus-btn,
   .jp-capture-tag-btn,
   .jp-capture-mention-btn,
-  .jp-capture-geo-btn {
+  .jp-capture-geo-btn,
+  .jp-on-this-day-pill {
     position: relative;
   }
   .jp-tab-btn::after,
@@ -3815,7 +3829,8 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   .jp-capture-plus-btn::after,
   .jp-capture-tag-btn::after,
   .jp-capture-mention-btn::after,
-  .jp-capture-geo-btn::after {
+  .jp-capture-geo-btn::after,
+  .jp-on-this-day-pill::after {
     content: '';
     position: absolute;
     inset: -6px;
@@ -3841,7 +3856,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   flex-wrap: wrap;
   margin: 8px 0 4px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--jp-radius-lg, 12px);
   border: 1px solid var(--background-modifier-border);
   background: var(--background-secondary);
   font-size: var(--font-ui-small);
@@ -3851,6 +3866,238 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
 .jp-conflict-banner--hidden,
 .jp-capture-zen .jp-conflict-banner {
   display: none;
+}
+
+/* ── On-this-day home entry pill ────────────────────────────────────── */
+.jp-on-this-day-bar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.jp-on-this-day-bar--hidden,
+.jp-capture-zen .jp-on-this-day-bar {
+  display: none;
+}
+
+.jp-on-this-day-bar .jp-on-this-day-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 10px 0 9px;
+  border: none;
+  border-radius: var(--jp-radius-pill, 999px);
+  background: color-mix(in srgb, var(--jp-tl-dot) 10%, transparent);
+  color: var(--jp-tl-dot);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.jp-on-this-day-bar .jp-on-this-day-pill:hover {
+  background: color-mix(in srgb, var(--jp-tl-dot) 16%, transparent);
+  box-shadow: none;
+}
+
+.jp-on-this-day-bar .jp-on-this-day-pill:active {
+  transform: scale(0.98);
+}
+
+.jp-on-this-day-bar .jp-on-this-day-pill:focus-visible {
+  outline: 2px solid var(--jp-tl-dot);
+  outline-offset: 2px;
+}
+
+.theme-dark .jp-on-this-day-bar .jp-on-this-day-pill {
+  background: color-mix(in srgb, var(--jp-tl-dot) 16%, transparent);
+}
+
+.theme-dark .jp-on-this-day-bar .jp-on-this-day-pill:hover {
+  background: color-mix(in srgb, var(--jp-tl-dot) 24%, transparent);
+}
+
+.jp-on-this-day-pill-icon,
+.jp-on-this-day-pill-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.jp-on-this-day-pill-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.jp-on-this-day-pill-chevron {
+  opacity: 0.78;
+}
+
+.jp-on-this-day-pill-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+
+.jp-on-this-day-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Option 2: Compact collapsed composer & full-width home feed ─────── */
+.jp-capture-card.jp-capture-card--compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  box-sizing: border-box;
+  background: var(--background-secondary);
+  box-shadow: none;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-input-wrapper {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-input,
+.jp-capture-card.jp-capture-card--compact .jp-capture-editor .cm-scroller {
+  min-height: 24px;
+  max-height: 26px;
+  overflow: hidden;
+  line-height: 24px;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-editor .cm-content {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-placeholder {
+  top: 0;
+  left: 0;
+  right: 0;
+  line-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-actions {
+  container-type: normal;
+  margin-top: 0;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-tag-btn,
+.jp-capture-card.jp-capture-card--compact .jp-capture-mention-btn,
+.jp-capture-card.jp-capture-card--compact .jp-capture-geo-btn,
+.jp-capture-card.jp-capture-card--compact .jp-capture-submit-shortcut {
+  display: none;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-button-row {
+  gap: 6px;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-plus-btn.jp-capture-plus-btn,
+.jp-capture-card.jp-capture-card--compact .jp-capture-submit.jp-capture-submit {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+.jp-capture-card.jp-capture-card--compact .jp-capture-plus-btn.jp-capture-plus-btn svg,
+.jp-capture-card.jp-capture-card--compact .jp-capture-submit.jp-capture-submit svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Full-width home feed: remove left timeline rail/dots, merge timestamp into card */
+.jp-timeline--feed {
+  padding-top: 8px;
+}
+.jp-timeline--feed .jp-timeline-day {
+  padding-left: 0;
+}
+
+.jp-timeline--feed .jp-timeline-day::before,
+.jp-timeline--feed .jp-timeline-dot,
+.jp-timeline--feed .jp-timeline-entry.jp-timeline-entry--header::before,
+.jp-timeline--feed .jp-timeline-entry-head::before,
+.jp-timeline--feed .jp-timeline-entry-head .jp-timestamp::after {
+  display: none;
+}
+
+.jp-timeline--feed .jp-timeline-entry--header {
+  margin-bottom: 10px;
+}
+
+.jp-timeline--feed .jp-timeline-header-card {
+  padding: 2px 0;
+  align-items: center;
+}
+
+.jp-timeline--feed .jp-timeline-entry:not(.jp-timeline-entry--header) {
+  background: color-mix(in srgb, var(--jp-tl-dot) 5%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--jp-tl-dot) 12%, transparent);
+  border-radius: var(--jp-radius-lg, 12px);
+  padding: 12px 15px 13px;
+  margin-bottom: 10px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.theme-dark .jp-timeline--feed .jp-timeline-entry:not(.jp-timeline-entry--header) {
+  background: color-mix(in srgb, var(--jp-tl-dot) 10%, var(--background-primary));
+  border-color: color-mix(in srgb, var(--jp-tl-dot) 20%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.jp-timeline--feed .jp-timeline-entry-head {
+  margin-bottom: 6px;
+  min-height: 18px;
+  gap: 6px;
+}
+
+.jp-timeline--feed .jp-timeline-entry-head .jp-timestamp {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  border-radius: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.jp-timeline--feed .jp-timeline-bubble {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+.jp-timeline--feed .jp-timeline-entry--just-added:not(.jp-timeline-entry--header) {
+  animation: jp-timeline-entry-flash 2.2s ease-out 1;
+}
+
+.theme-dark .jp-timeline--feed .jp-timeline-entry--just-added:not(.jp-timeline-entry--header) {
+  animation: jp-timeline-entry-flash-dark 2.2s ease-out 1;
+}
+
+.jp-timeline--feed .jp-timeline-entry--just-added .jp-timeline-bubble {
+  animation: none;
 }
 
 .jp-conflict-banner-info {
@@ -3887,7 +4134,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
 
 .jp-conflict-banner-btn {
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--jp-radius-md, 8px);
   font-size: var(--font-ui-smaller);
   line-height: 1.3;
   cursor: pointer;
@@ -3916,7 +4163,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   max-height: 58vh;
   overflow: auto;
   padding: 18px 16px;
-  border-radius: 12px;
+  border-radius: var(--jp-radius-lg, 12px);
   background: var(--background-secondary);
   margin-bottom: 14px;
 }
@@ -3927,7 +4174,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   max-width: 420px;
   height: auto;
   margin: auto;
-  border-radius: 12px;
+  border-radius: var(--jp-radius-lg, 12px);
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
@@ -3959,7 +4206,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   padding: 8px 6px;
   height: auto;
   min-height: 0;
-  border-radius: 10px;
+  border-radius: var(--jp-radius-md, 8px);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   color: var(--text-muted);
@@ -4026,7 +4273,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   padding: 5px 12px;
   height: auto;
   min-height: 0;
-  border-radius: 999px;
+  border-radius: var(--jp-radius-pill, 999px);
   background: var(--background-secondary);
   border: 1px solid transparent;
   color: var(--text-muted);
@@ -4074,7 +4321,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   padding: 7px 14px;
   height: auto;
   min-height: 34px;
-  border-radius: 8px;
+  border-radius: var(--jp-radius-md, 8px);
   font-size: var(--font-ui-small);
   font-weight: 500;
   cursor: pointer;

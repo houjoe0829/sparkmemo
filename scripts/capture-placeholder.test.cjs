@@ -65,8 +65,9 @@ test('only explicit entry picks a random hint, and repeats are allowed', () => {
 });
 test('focus, IME, input and clearing after save preserve the chosen hint and user text', () => {
   const f = fixture();
-  f.textarea.fire('focus'); assert.equal(f.layer.hidden, true);
-  f.textarea.fire('compositionstart'); f.textarea.value = '中文草稿';
+  f.textarea.fire('focus'); assert.equal(f.layer.hidden, false);
+  f.textarea.fire('compositionstart'); assert.equal(f.layer.hidden, true);
+  f.textarea.value = '中文草稿';
   f.textarea.fire('input'); f.textarea.fire('compositionend'); f.textarea.fire('blur');
   assert.equal(f.textarea.value, '中文草稿'); assert.equal(f.layer.hidden, true);
   f.textarea.value = ''; f.textarea.fire('input');
@@ -137,9 +138,9 @@ test('focused typing and IME skip layout reads and unchanged DOM writes', () => 
   });
 
   f.textarea.fire('focus');
-  assert.equal(rectCalls, 0);
-  assert.equal(hiddenVal, true);
-  assert.equal(hiddenWrites, 1);
+  assert.equal(hiddenVal, false);
+  assert.equal(hiddenWrites, 0);
+  const rectCallsBeforeTyping = rectCalls;
 
   f.textarea.fire('compositionstart');
   for (const draft of ['w', 'wo', '我', 'wo', 'women', '我们']) {
@@ -148,14 +149,15 @@ test('focused typing and IME skip layout reads and unchanged DOM writes', () => 
     f.controller.sync();
   }
   f.textarea.fire('compositionend');
-  assert.equal(rectCalls, 0);
+  assert.equal(rectCalls, rectCallsBeforeTyping);
   assert.equal(placeholderWrites, 0);
   assert.equal(textWrites, 0);
+  assert.equal(hiddenVal, true);
   assert.equal(hiddenWrites, 1);
 
   f.textarea.value = '';
   f.textarea.fire('blur');
-  assert.equal(rectCalls, 1);
+  assert.equal(rectCalls, rectCallsBeforeTyping + 1);
   assert.equal(hiddenVal, false);
   assert.equal(hiddenWrites, 2);
   f.controller.dispose();
