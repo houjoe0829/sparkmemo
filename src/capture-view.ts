@@ -236,7 +236,6 @@ export class JournalCaptureView extends ItemView {
   private searchBarEl!: HTMLElement;
   private searchInputEl!: HTMLInputElement;
   private searchClearBtn!: HTMLButtonElement;
-  private randomMemoBtn!: HTMLButtonElement;
   private searchActive = false;
   private searchComposing = false;
   private searchDebounceTimer: number | null = null;
@@ -872,6 +871,7 @@ export class JournalCaptureView extends ItemView {
 
     const searchIcon = this.searchBarEl.createSpan({ cls: 'jp-search-bar-icon' });
     setIcon(searchIcon, 'search');
+    searchIcon.addEventListener('click', () => this.searchInputEl.focus());
 
     this.searchInputEl = this.searchBarEl.createEl('input', {
       cls: 'jp-search-input',
@@ -926,20 +926,7 @@ export class JournalCaptureView extends ItemView {
     this.searchClearBtn.addEventListener('click', () => {
       this.clearSearchQuery();
     });
-
-    this.randomMemoBtn = this.searchBarEl.createEl('button', {
-      cls: 'jp-search-bar-random-btn',
-      attr: { 'aria-label': t('search.randomMemo') },
-    });
-    setIcon(this.randomMemoBtn, 'dice');
     this.updateSearchActionBtn();
-    this.randomMemoBtn.addEventListener('click', () => {
-      if (this.showingSearchRewind && this.searchQuery.length === 0 && this.searchInputEl.value.length === 0) {
-        void this.rerollRandomMemo();
-        return;
-      }
-      void this.showSearchRewind({ rerollRandom: true });
-    });
 
     // Tag bar — collapsed by default, shown when the tag tab is active
     this.tagAggBarEl = root.createDiv({ cls: 'jp-location-bar' });
@@ -7669,7 +7656,7 @@ export class JournalCaptureView extends ItemView {
     }
   }
 
-  /** Render a single randomly-picked entry. Re-roll lives in the search bar's dice button, not here. */
+  /** Render a single randomly-picked entry without an inline reroll button. */
   private renderRandomMemoContent(day: DaySection, entry: JournalEntry): void {
     const headerRow = day.el.createDiv({ cls: 'jp-timeline-entry jp-timeline-entry--header' });
     const randomIcon = headerRow.createDiv({

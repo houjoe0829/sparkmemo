@@ -1593,7 +1593,7 @@
   border: 3px solid var(--background-primary);
   box-shadow: 0 0 0 2px var(--jp-tl-dot);
 }
-/* Random memo uses the same dice glyph as the search-bar action.
+/* Random memo header uses the dice glyph.
    Retain the header marker's existing size and rail alignment. */
 .jp-timeline-dot--random {
   display: flex;
@@ -1743,6 +1743,60 @@
 .jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble ul,
 .jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble ol {
   margin: 0;
+}
+
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h1,
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h2,
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h3,
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h4,
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h5,
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h6 {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-normal);
+  font-family: inherit;
+  font-style: normal;
+  font-variant: normal;
+  letter-spacing: normal;
+  font-weight: 600;
+  line-height: 1.42;
+}
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h1 {
+  font-size: 1.18em;
+  font-weight: 700;
+  line-height: 1.38;
+}
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h2 {
+  font-size: 1.11em;
+  line-height: 1.4;
+}
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h3 {
+  font-size: 1.04em;
+  line-height: 1.42;
+}
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h4,
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h5,
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h6 {
+  font-size: 1em;
+  line-height: 1.45;
+}
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h1:not(:first-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h2:not(:first-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h3:not(:first-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h4:not(:first-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h5:not(:first-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h6:not(:first-child) {
+  margin-top: 0.75em;
+}
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h1:not(:last-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h2:not(:last-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h3:not(:last-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h4:not(:last-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h5:not(:last-child),
+.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble h6:not(:last-child) {
+  margin-bottom: 0.35em;
 }
 
 .jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble > div {
@@ -2442,53 +2496,116 @@
 /* Search bar — appears below tab bar when search tab is active */
 .jp-search-bar {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
-  margin: -4px 0 10px;
-  padding: 7px 12px;
-  background: var(--background-secondary);
+  gap: 8px;
+  height: 38px;
+  min-height: 38px;
+  box-sizing: border-box;
+  margin: -4px 0 6px;
+  padding: 0 8px 0 12px;
+  background: color-mix(in srgb, var(--text-normal) 4%, var(--background-primary));
   border-radius: var(--jp-radius-lg, 12px);
-  border: 1px solid var(--background-modifier-border);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  border: 1px solid color-mix(in srgb, var(--background-modifier-border) 80%, transparent);
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.theme-dark .jp-search-bar {
+  background: color-mix(in srgb, var(--text-normal) 7%, var(--background-primary));
+  border-color: color-mix(in srgb, var(--text-normal) 10%, transparent);
+}
+.jp-search-bar:hover {
+  border-color: var(--background-modifier-border-hover);
 }
 .jp-search-bar:focus-within {
+  background: var(--background-primary);
   border-color: var(--jp-tl-dot);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jp-tl-dot) 18%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jp-tl-dot) 16%, transparent);
+}
+.theme-dark .jp-search-bar:focus-within {
+  background: color-mix(in srgb, var(--text-normal) 5%, var(--background-primary));
+  border-color: color-mix(in srgb, var(--jp-tl-dot) 85%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jp-tl-dot) 22%, transparent);
+}
+.is-mobile .jp-search-bar {
+  height: 42px;
+  min-height: 42px;
+  padding: 0 10px 0 13px;
 }
 .jp-search-bar-icon {
   align-items: center;
   justify-content: center;
   color: var(--text-muted);
+  cursor: text;
+  transition: color 0.15s ease;
+}
+.jp-search-bar:focus-within .jp-search-bar-icon {
+  color: var(--jp-tl-dot);
 }
 .jp-search-bar-icon.jp-search-bar-icon.jp-search-bar-icon {
   display: inline-flex;
   flex-shrink: 0;
   flex-grow: 0;
 }
-
 .jp-search-bar-icon.jp-search-bar-icon.jp-search-bar-icon svg {
-  width: 14px;
-  height: 14px;
-  min-width: 14px;
-  min-height: 14px;
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  min-height: 15px;
   flex-shrink: 0;
   display: inline-block;
 }
-.jp-search-input {
-  flex: 1;
-  background: transparent;
-  color: var(--text-normal);
-  font-size: 13px;
-  padding: 0;
-  min-width: 0;
+.is-mobile .jp-search-bar-icon.jp-search-bar-icon.jp-search-bar-icon svg {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
 }
-.jp-search-input.jp-search-input.jp-search-input {
+.jp-search-input {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--text-normal);
+  font-family: inherit;
+}
+input.jp-search-input.jp-search-input.jp-search-input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.4;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.jp-search-bar input.jp-search-input.jp-search-input.jp-search-input {
+  height: 100%;
+}
+.is-mobile .jp-search-bar input.jp-search-input.jp-search-input.jp-search-input {
+  font-size: 15px;
+}
+input.jp-search-input.jp-search-input.jp-search-input:hover,
+input.jp-search-input.jp-search-input.jp-search-input:focus,
+input.jp-search-input.jp-search-input.jp-search-input:focus-visible,
+input.jp-search-input.jp-search-input.jp-search-input:active {
+  background: transparent;
+  background-color: transparent;
   border: none;
   outline: none;
   box-shadow: none;
 }
 .jp-search-input::placeholder {
   color: var(--text-faint);
+  opacity: 1;
 }
 .jp-search-bar-clear-btn {
   align-items: center;
@@ -2498,7 +2615,7 @@
   cursor: pointer;
   transition: color 0.15s ease, background-color 0.15s ease;
 }
-.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn {
+button.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn {
   flex-shrink: 0;
   flex-grow: 0;
   box-sizing: border-box;
@@ -2509,60 +2626,36 @@
   min-height: 22px;
   max-width: 22px;
   max-height: 22px;
+  margin: 0;
   padding: 0;
+  background: transparent;
+  background-color: transparent;
   border: none;
   box-shadow: none;
-  border-radius: var(--jp-radius-md, 8px);
+  border-radius: 50%;
+  color: var(--text-muted);
   -webkit-appearance: none;
   appearance: none;
 }
-.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn.is-hidden {
+.is-mobile button.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  max-width: 26px;
+  max-height: 26px;
+}
+button.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn.is-hidden {
   display: none;
 }
-.jp-search-bar-clear-btn:hover {
+button.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn:hover,
+button.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn.mobile-tap {
   color: var(--text-normal);
   background: var(--background-modifier-hover);
-}
-.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn svg {
-  width: 14px;
-  height: 14px;
-  min-width: 14px;
-  min-height: 14px;
-  flex-shrink: 0;
-  display: inline-block;
-}
-.jp-search-bar-random-btn {
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease;
-}
-.jp-search-bar-random-btn.jp-search-bar-random-btn.jp-search-bar-random-btn {
-  flex-shrink: 0;
-  flex-grow: 0;
-  box-sizing: border-box;
-  display: inline-flex;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
-  max-width: 22px;
-  max-height: 22px;
-  padding: 0;
-  border: none;
+  background-color: var(--background-modifier-hover);
   box-shadow: none;
-  border-radius: var(--jp-radius-md, 8px);
-  -webkit-appearance: none;
-  appearance: none;
 }
-.jp-search-bar-random-btn:hover {
-  color: var(--jp-tl-dot);
-  background: color-mix(in srgb, var(--jp-tl-dot) 10%, transparent);
-}
-
-.jp-search-bar-random-btn.jp-search-bar-random-btn.jp-search-bar-random-btn svg {
+button.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn svg {
   width: 14px;
   height: 14px;
   min-width: 14px;
@@ -3781,7 +3874,6 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
 .jp-location-view-btn:active,
 .jp-location-back-btn:active,
 .jp-search-bar-clear-btn:active,
-.jp-search-bar-random-btn:active,
 .jp-capture-plus-btn:active,
 .jp-capture-tag-btn:active,
 .jp-capture-mention-btn:active,
@@ -3803,7 +3895,6 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   .jp-location-back-btn,
   .jp-location-view-btn,
   .jp-search-bar-clear-btn,
-  .jp-search-bar-random-btn,
   .jp-capture-time-pill-clear,
   .jp-capture-attachment-remove,
   .jp-timeline-open-btn,
@@ -3821,7 +3912,6 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   .jp-location-back-btn::after,
   .jp-location-view-btn::after,
   .jp-search-bar-clear-btn::after,
-  .jp-search-bar-random-btn::after,
   .jp-capture-time-pill-clear::after,
   .jp-capture-attachment-remove::after,
   .jp-timeline-open-btn::after,
@@ -3835,9 +3925,8 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
     position: absolute;
     inset: -6px;
   }
-  .jp-search-bar-clear-btn::after,
-  .jp-search-bar-random-btn::after {
-    inset: -6px -3px;
+  .jp-search-bar-clear-btn::after {
+    inset: -6px -4px;
   }
   /* Edge-aligned buttons inside .jp-timeline-scroll: avoid extending past the
      right edge of the scroll container while keeping top/bottom/left padding. */
@@ -4000,6 +4089,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
 .jp-capture-card.jp-capture-card--compact .jp-capture-tag-btn,
 .jp-capture-card.jp-capture-card--compact .jp-capture-mention-btn,
 .jp-capture-card.jp-capture-card--compact .jp-capture-geo-btn,
+.jp-capture-card.jp-capture-card--compact .jp-capture-zen-btn,
 .jp-capture-card.jp-capture-card--compact .jp-capture-submit-shortcut {
   display: none;
 }

@@ -129,7 +129,6 @@ const zh: TranslationDictionary = {
   "capture.onThisDayPill": "往年今日 · {{count}} 条",
   "search.searchJournal": "搜索 memo",
   "search.searchJournalPlaceholder": "搜索 memo…",
-  "search.randomMemo": "随机看一篇 Memo",
   "search.clearQuery": "清除搜索",
   "search.typeToSearch": "输入关键词开始搜索",
   "search.searching": "搜索中…",

@@ -127,7 +127,6 @@ const en = {
   "capture.onThisDayPill": "On this day · {{count}}",
   "search.searchJournal": "Search memos",
   "search.searchJournalPlaceholder": "Search memos…",
-  "search.randomMemo": "Show a random memo",
   "search.clearQuery": "Clear search",
   "search.typeToSearch": "Type a keyword to search",
   "search.searching": "Searching…",

@@ -129,7 +129,6 @@ const dictionary: TranslationDictionary = {
   "capture.onThisDayPill": "過去の今日 · {{count}} 件",
   "search.searchJournal": "メモを検索",
   "search.searchJournalPlaceholder": "メモを検索…",
-  "search.randomMemo": "ランダムなメモを表示",
   "search.clearQuery": "検索をクリア",
   "search.typeToSearch": "キーワードを入力して検索",
   "search.searching": "検索中…",

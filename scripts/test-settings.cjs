@@ -973,27 +973,22 @@ test('all toolbar tabs, tag/location controls and search actions keep accessible
     const view = Object.create(JournalCaptureView.prototype);
     const root = new Element(); view.buildTabBar(root);
     const buttons = root.querySelectorAll('button');
-    assert.equal(buttons.length, 13);
+    assert.equal(buttons.length, 12);
     for (const button of buttons) {
       assert.ok(button.getAttribute('aria-label'), button.textContent);
       assert.equal(button.getAttribute('title'), undefined);
       assert.equal(button.getAttribute('data-tooltip-position'), undefined);
     }
-    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
-    assert.equal(view.randomMemoBtn.icon, 'dice');
+    assert.equal(view.randomMemoBtn, undefined);
+    assert.equal(root.querySelector('.jp-search-bar-random-btn'), null);
     assert.equal(view.searchClearBtn.getAttribute('aria-label'), t('search.clearQuery'));
     assert.equal(view.searchClearBtn.icon, 'x');
     assert.ok(view.searchClearBtn.classes.has('is-hidden'));
     view.searchInputEl.value = 'memo'; view.updateSearchActionBtn();
-    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
-    assert.equal(view.randomMemoBtn.icon, 'dice');
-    assert.equal(view.randomMemoBtn.getAttribute('title'), undefined);
     assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
     assert.equal(view.searchClearBtn.icon, 'x');
     assert.equal(view.searchClearBtn.getAttribute('title'), undefined);
     view.searchInputEl.value = ''; view.updateSearchActionBtn();
-    assert.equal(view.randomMemoBtn.icon, 'dice');
-    assert.equal(view.randomMemoBtn.getAttribute('title'), undefined);
     assert.ok(view.searchClearBtn.classes.has('is-hidden'));
   }
 });
@@ -1107,8 +1102,6 @@ test('rewind headings use history for chronological On this day and dice for sin
       const view = Object.create(JournalCaptureView.prototype);
       view.searchClearBtn = new Element('button'); view.searchClearBtn.icon = 'x';
       view.searchClearBtn.setAttr('aria-label', t('search.clearQuery'));
-      view.randomMemoBtn = new Element('button'); view.randomMemoBtn.icon = 'dice';
-      view.randomMemoBtn.setAttr('aria-label', t('search.randomMemo'));
       view.searchInputEl = { value: '' }; view.updateSearchActionBtn();
       view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
       for (const method of ['applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu', 'markObservedToday']) view[method] = () => {};
@@ -1149,7 +1142,7 @@ test('rewind headings use history for chronological On this day and dice for sin
       view.renderRandomMemoContent(randomDay, { timestamp: '14:46', text: 'Memo text', lineIndex: 1 }); await Promise.resolve();
       const randMarker = randomDay.el.children[0].children[0];
       assert.ok(randMarker.classes.has('jp-timeline-dot--header')); assert.ok(randMarker.classes.has('jp-timeline-dot--random'));
-      assert.equal(randMarker.icon, 'dice'); assert.equal(randMarker.icon, view.randomMemoBtn.icon);
+      assert.equal(randMarker.icon, 'dice');
       assert.equal(randMarker.tagName, 'div'); assert.equal(randMarker.getAttribute('aria-hidden'), 'true');
       assert.equal(randMarker.getAttribute('title'), undefined); assert.equal(randMarker.listeners.click, undefined);
       assert.equal(randomDay.el.querySelector('.jp-timeline-header-title').textContent, t('search.randomMemoLabel'));
@@ -1162,8 +1155,6 @@ test('rewind headings use history for chronological On this day and dice for sin
 
       assert.deepEqual(actions, ['capture', 'capture']);
       view.searchInputEl.value = 'find'; view.updateSearchActionBtn();
-      assert.equal(view.randomMemoBtn.icon, 'dice');
-      assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
       assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
       assert.equal(view.searchClearBtn.icon, 'x');
       assert.equal(view.searchClearBtn.getAttribute('aria-label'), t('search.clearQuery'));
@@ -1172,25 +1163,58 @@ test('rewind headings use history for chronological On this day and dice for sin
     obsidian.moment = stub;
   }
 });
-test('rewind heading icons keep the existing header anchor and match search icon size with mobile-safe SVG sizing', () => {
+test('rewind heading icons keep the existing header anchor with mobile-safe 14px SVG sizing', () => {
   const css = assertionCss(path.join(root, 'styles.css'));
   const rule = selector => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const found = css.match(new RegExp('(?:^|\\n)' + escaped + '\\s*\\{([^}]+)\\}'));
     assert.ok(found, selector); return found[1];
   };
-  const search = rule('.jp-search-bar-random-btn svg');
   for (const cls of ['.jp-timeline-dot--random', '.jp-timeline-dot--anniversary']) {
     const marker = rule(cls);
     assert.match(marker, /color:\s*var\(--jp-tl-dot\)/);
     assert.match(marker, /border:\s*0\s*;/); assert.match(marker, /box-shadow:\s*none\s*;/);
     assert.ok(!/\b(?:left|top|width|height):/.test(marker)); // Inherit the unchanged header-dot anchor.
     const svg = rule(`${cls} svg`);
-    for (const property of ['width', 'height']) {
-      const pattern = new RegExp('(?:^|\\n)\\s*' + property + ':\\s*([^;]+);');
-      assert.equal(svg.match(pattern)[1], search.match(pattern)[1]);
-    }
+    assert.match(svg, /(?:^|\n)\s*width:\s*14px\s*;/);
+    assert.match(svg, /(?:^|\n)\s*height:\s*14px\s*;/);
     assert.match(svg, /flex:\s*0 0 auto\s*;/);
+  }
+});
+
+test('search bar omits random button and overrides host input/button chrome cleanly', () => {
+  setup();
+  const view = Object.create(JournalCaptureView.prototype);
+  const rootEl = new Element();
+  view.buildTabBar(rootEl);
+  const searchBar = rootEl.querySelector('.jp-search-bar');
+  assert.ok(searchBar);
+  assert.equal(searchBar.querySelector('.jp-search-bar-random-btn'), null);
+
+  const rawCss = require('node:fs').readFileSync(path.join(root, 'styles.css'), 'utf8');
+  assert.ok(!rawCss.includes('.jp-search-bar-random-btn'));
+  const barRule = rawCss.match(/(?:^|\n)\.jp-search-bar\s*\{([^}]+)\}/);
+  assert.ok(barRule);
+  for (const decl of ['flex: 0 0 auto;', 'height: 38px;', 'min-height: 38px;']) {
+    assert.ok(barRule[1].includes(decl), decl);
+  }
+  const mobileBarRule = rawCss.match(/\.is-mobile\s+\.jp-search-bar\s*\{([^}]+)\}/);
+  assert.ok(mobileBarRule);
+  for (const decl of ['height: 42px;', 'min-height: 42px;']) {
+    assert.ok(mobileBarRule[1].includes(decl), decl);
+  }
+  const inputRule = rawCss.match(/input\.jp-search-input\.jp-search-input\.jp-search-input\s*\{([^}]+)\}/);
+  assert.ok(inputRule);
+  for (const decl of ['background: transparent;', 'padding: 0;', 'border: none;', 'border-radius: 0;', 'height: auto;', 'box-shadow: none;', '-webkit-appearance: none;']) {
+    assert.ok(inputRule[1].includes(decl), decl);
+  }
+  for (const state of [':hover', ':focus', ':focus-visible', ':active']) {
+    assert.ok(rawCss.includes(`input.jp-search-input.jp-search-input.jp-search-input${state}`), state);
+  }
+  const clearRule = rawCss.match(/button\.jp-search-bar-clear-btn\.jp-search-bar-clear-btn\.jp-search-bar-clear-btn\s*\{([^}]+)\}/);
+  assert.ok(clearRule);
+  for (const decl of ['background: transparent;', 'border: none;', 'box-shadow: none;', 'border-radius: 50%;']) {
+    assert.ok(clearRule[1].includes(decl), decl);
   }
 });
 
@@ -2186,6 +2210,8 @@ test('desktop Zen styles scope hidden tabs/timeline and retain hover, keyboard, 
   assert.match(css, /\.jp-capture-zen > \.jp-tab-bar,\s*\.jp-capture-zen > \.jp-pane-capture > \.jp-timeline-scroll\s*\{\s*display:\s*none;/);
   assert.match(css, /\.jp-capture-geo-btn svg,\s*\.jp-capture-zen-btn svg\s*\{[^}]*width:\s*18px;[^}]*flex-shrink:\s*0;/);
   assert.match(css, /\.jp-capture-zen \.jp-capture-actions\.is-recording \.jp-capture-button-row/);
+  const rawCss = require('node:fs').readFileSync(path.resolve(__dirname, '../styles.css'), 'utf8');
+  assert.match(rawCss, /\.jp-capture-card\.jp-capture-card--compact \.jp-capture-zen-btn[^{]*\{\s*display:\s*none;/);
 });
 
 test('Zen background shares in-flight reads and caches coordinates without rendering the Locations tab', async () => {
@@ -2416,8 +2442,6 @@ test('clearing search via button, Escape, or backspace restores the cached rando
     (view.searchInputEl.listeners.input || []).forEach(fn => fn({}));
     assert.equal(view.showingSearchRewind, false);
     assert.ok(!view.searchClearBtn.classes.has('is-hidden'));
-    assert.equal(view.randomMemoBtn.icon, 'dice');
-    assert.equal(view.randomMemoBtn.getAttribute('aria-label'), t('search.randomMemo'));
 
     await view.searchClearBtn.click();
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -2425,7 +2449,6 @@ test('clearing search via button, Escape, or backspace restores the cached rando
     assert.equal(view.lastRandomMemo.entry.text, 'Previous random memo');
     assert.deepEqual(view.days[0].el.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent), ['Previous random memo']);
     assert.ok(view.searchClearBtn.classes.has('is-hidden'));
-    assert.equal(view.randomMemoBtn.icon, 'dice');
     assert.equal(view.showingSearchRewind, true);
     assert.equal(view.timelineScrollEl.scrollTop, 0);
 
@@ -2516,7 +2539,7 @@ test('clearing search rerolls random memo when cached entry is deleted or missin
   }
 });
 
-test('clicking dice in rewind view replaces only Random Memo, preserves On this day, and scrolls into view', async () => {
+test('rerollRandomMemo in rewind view replaces only Random Memo, preserves On this day, and scrolls into view', async () => {
   const moment = require('moment');
   const stub = obsidian.moment;
   obsidian.moment = moment;
@@ -2571,7 +2594,7 @@ test('clicking dice in rewind view replaces only Random Memo, preserves On this 
     const origAppend = view.timelineEl.appendChild.bind(view.timelineEl);
     view.timelineEl.appendChild = child => { child.offsetTop = 240; return origAppend(child); };
 
-    await view.randomMemoBtn.click();
+    await view.rerollRandomMemo();
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(view.days.length, 2);
     assert.equal(view.days[0], otdDayRef);
@@ -3016,7 +3039,7 @@ test('location chip opens two-option menu, launches default maps, drills into sa
   }
 });
 
-test('clicking dice button while a search query is active clears the query and reloads rewind without hitting Daily Notes plugin', async () => {
+test('clearing search query while Daily Notes plugin is disabled resets query state cleanly', async () => {
   setup();
   const view = Object.create(JournalCaptureView.prototype);
   const root = new Element();
@@ -3038,11 +3061,10 @@ test('clicking dice button while a search query is active clears the query and r
   const originalInternalPlugins = runtimeWindow.app.internalPlugins;
   try {
     runtimeWindow.app.internalPlugins = { plugins: {} };
-    await view.randomMemoBtn.click();
+    await view.searchClearBtn.click();
     assert.equal(view.searchInputEl.value, '');
     assert.equal(view.searchQuery, '');
     assert.ok(view.searchClearBtn.classes.has('is-hidden'));
-    assert.equal(view.randomMemoBtn.icon, 'dice');
     assert.equal(view.showingSearchRewind, false);
   } finally {
     runtimeWindow.app.internalPlugins = originalInternalPlugins;
@@ -3951,6 +3973,30 @@ test('normal mode submit and edit save collapse composer and blur input without 
   } finally {
     ownerDocument.activeElement = prevActiveElement;
   }
+});
+
+test('memo bubble headings use restrained body-colored scale and compact margins without important declarations', () => {
+  const rawCss = require('node:fs').readFileSync(path.join(root, 'styles.css'), 'utf8');
+  const rules = [...rawCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(([, sel, body]) => ({ sel: sel.replace(/\s+/g, ' ').trim(), body }));
+  const b = '.jp-timeline-bubble.jp-timeline-bubble.jp-timeline-bubble';
+  const findRule = sel => {
+    const found = rules.find(r => r.sel === sel);
+    assert.ok(found, sel);
+    return found.body;
+  };
+  const baseBody = findRule(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map(t => `${b} ${t}`).join(', '));
+  for (const decl of ['margin: 0;', 'color: var(--text-normal);', 'border: none;', 'background: transparent;', 'font-weight: 600;']) {
+    assert.ok(baseBody.includes(decl), decl);
+  }
+  const h1Body = findRule(`${b} h1`);
+  assert.ok(h1Body.includes('font-size: 1.18em;'));
+  assert.ok(h1Body.includes('font-weight: 700;'));
+  assert.ok(findRule(`${b} h2`).includes('font-size: 1.11em;'));
+  assert.ok(findRule(`${b} h3`).includes('font-size: 1.04em;'));
+  assert.ok(findRule(['h4', 'h5', 'h6'].map(t => `${b} ${t}`).join(', ')).includes('font-size: 1em;'));
+  assert.ok(findRule(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map(t => `${b} ${t}:not(:first-child)`).join(', ')).includes('margin-top: 0.75em;'));
+  assert.ok(findRule(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map(t => `${b} ${t}:not(:last-child)`).join(', ')).includes('margin-bottom: 0.35em;'));
 });
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

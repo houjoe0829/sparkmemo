@@ -129,7 +129,6 @@ const dictionary: TranslationDictionary = {
   "capture.onThisDayPill": "往年今日 · {{count}} 條",
   "search.searchJournal": "搜尋 memo",
   "search.searchJournalPlaceholder": "搜尋 memo…",
-  "search.randomMemo": "隨機看一篇 Memo",
   "search.clearQuery": "清除搜尋",
   "search.typeToSearch": "輸入關鍵詞開始搜尋",
   "search.searching": "搜尋中…",
