@@ -90,6 +90,8 @@ import {
   type CaptureInputElement,
   createCaptureComposer,
 } from './capture-composer';
+import type { MarkdownFormatAction } from './markdown-editing';
+import { isPosInFencedCode } from './markdown-live-preview';
 import { enhanceNoteReferencePills, NOTE_REF_PILL_ICON } from './note-reference-pills';
 import { enhanceTagPills } from './tag-pills';
 import { readExifCaptureDate, readExifGpsLocation } from './exif';
@@ -1795,6 +1797,7 @@ export class JournalCaptureView extends ItemView {
       // IME confirmation must never save or select a tag/note suggestion.
       if (this.isInputMethodEvent(e)) return;
       if (this.handleSubmitShortcut(e)) return;
+      if (this.handleFormatShortcut(e)) return;
       if (this.handleZenEscape(e)) return;
       // Mention popup takes priority when both would otherwise react, since
       // the two triggers ('#' and '@') can never be active at the same time.
@@ -2647,6 +2650,20 @@ export class JournalCaptureView extends ItemView {
     this.scope.register(['Mod'], 'Enter', (e) => {
       if (this.handleSubmitShortcut(e)) return false;
     });
+
+    const formatBindings: ReadonlyArray<{ mods: Array<'Mod' | 'Shift'>; key: string; action: MarkdownFormatAction }> = [
+      { mods: ['Mod'], key: 'b', action: 'bold' },
+      { mods: ['Mod'], key: 'i', action: 'italic' },
+      { mods: ['Mod'], key: 'e', action: 'code' },
+      { mods: ['Mod'], key: 'k', action: 'link' },
+      { mods: ['Mod', 'Shift'], key: 'x', action: 'strike' },
+      { mods: ['Mod', 'Shift'], key: 'h', action: 'highlight' },
+    ];
+    for (const binding of formatBindings) {
+      this.scope.register(binding.mods, binding.key, (e) => {
+        if (this.handleFormatShortcut(e, binding.action)) return false;
+      });
+    }
 
     this.scope.register([], 'Escape', (e) => {
       if (this.handleZenEscape(e)) return false;
@@ -4111,6 +4128,40 @@ export class JournalCaptureView extends ItemView {
     return true;
   }
 
+  /** Intercept composer formatting chords without hijacking Obsidian hotkeys outside the composer. */
+  private handleFormatShortcut(e: KeyboardEvent, forcedAction?: MarkdownFormatAction): boolean {
+    const target = e.target;
+    const targetInComposer = target === this.textareaEl
+      || (Boolean(target) && typeof (target as Node).nodeType === 'number' && this.textareaEl.contains(target as Node));
+    if (!targetInComposer || this.currentTab !== 'capture' || e.altKey || this.isInputMethodEvent(e)) {
+      return false;
+    }
+    const apple = Platform.isMacOS || Platform.isIosApp;
+    if (apple ? (!e.metaKey || e.ctrlKey) : (!e.ctrlKey || e.metaKey)) return false;
+
+    let action = forcedAction;
+    if (!action) {
+      const key = e.key.toLowerCase();
+      if (!e.shiftKey) {
+        if (key === 'b') action = 'bold';
+        else if (key === 'i') action = 'italic';
+        else if (key === 'e') action = 'code';
+        else if (key === 'k') action = 'link';
+      } else {
+        if (key === 'x') action = 'strike';
+        else if (key === 'h') action = 'highlight';
+      }
+    }
+    if (!action) return false;
+    if (e.defaultPrevented) return true;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) {
+      this.composerHandle?.applyFormat?.(action);
+    }
+    return true;
+  }
+
   private setupCardHoverTracking(root: HTMLElement): void {
     this.cardHoverRoot = root;
     this.setCardHovered(false);
@@ -4578,6 +4629,10 @@ export class JournalCaptureView extends ItemView {
       this.closeTagSuggest();
       return;
     }
+    if (isPosInFencedCode(value, caret)) {
+      this.closeTagSuggest();
+      return;
+    }
     // Walk back from the caret to the nearest "#" that starts the current
     // word — bail if we hit whitespace/newline first (not currently in a tag).
     let start = caret;
@@ -4589,6 +4644,10 @@ export class JournalCaptureView extends ItemView {
       return;
     }
     start--; // include the '#' / '＃'
+    if (start > 0 && (value[start - 1] === '#' || value[start - 1] === '＃')) {
+      this.closeTagSuggest();
+      return;
+    }
     const query = value.slice(start + 1, caret);
     // Obsidian tag syntax: any-script letters/numbers plus -/_// (nested
     // tags), no spaces or punctuation — and never purely numeric (Obsidian

@@ -17,7 +17,7 @@ import {
 } from '@codemirror/view';
 
 export interface ParsedMarkdownListLine {
-  kind: 'bullet' | 'ordered';
+  kind: 'bullet' | 'ordered' | 'task';
   indent: string;
   indentWidth: number;
   depth: number;
@@ -26,6 +26,7 @@ export interface ParsedMarkdownListLine {
   space: string;
   prefixLength: number;
   content: string;
+  taskChecked?: boolean;
 }
 
 export interface MarkdownListsOptions {
@@ -42,6 +43,7 @@ interface ListEdit {
   selection: SelectionRange;
 }
 
+const TASK_LIST_PATTERN = /^([ \t]*)([-*+])( +)\[([ xX])\]( +)(.*)$/;
 const UNORDERED_LIST_PATTERN = /^([ \t]*)([-*+])( +)(.*)$/;
 const ORDERED_LIST_PATTERN = /^([ \t]*)(\d{1,4})(\.)( +)(.*)$/;
 const FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -68,6 +70,7 @@ function outdentIndent(indent: string): string {
 }
 
 function computeMarkerWidth(parsed: ParsedMarkdownListLine): string {
+  if (parsed.kind === 'task') return '1.55em';
   if (parsed.kind === 'bullet') return '1.35em';
   if (parsed.marker.length <= 2) return '1.6em';
   if (parsed.marker.length === 3) return '2.1em';
@@ -76,6 +79,24 @@ function computeMarkerWidth(parsed: ParsedMarkdownListLine): string {
 }
 
 export function parseMarkdownListLine(lineText: string): ParsedMarkdownListLine | null {
+  const task = lineText.match(TASK_LIST_PATTERN);
+  if (task) {
+    const [, indent, marker, space1, checkChar, space2, content] = task;
+    const indentWidth = measureIndentWidth(indent);
+    return {
+      kind: 'task',
+      indent,
+      indentWidth,
+      depth: measureDepth(indentWidth),
+      marker,
+      orderedNumber: null,
+      space: space1,
+      prefixLength: indent.length + marker.length + space1.length + 3 + space2.length,
+      content,
+      taskChecked: checkChar.toLowerCase() === 'x',
+    };
+  }
+
   const unordered = lineText.match(UNORDERED_LIST_PATTERN);
   if (unordered) {
     const [, indent, marker, space, content] = unordered;
@@ -166,7 +187,13 @@ function computeOutdentedPrefix(
     if (sibling.kind === 'ordered' && sibling.orderedNumber !== null) {
       return `${sibling.indent}${sibling.orderedNumber + 1}. `;
     }
+    if (sibling.kind === 'task') {
+      return `${sibling.indent}${sibling.marker} [ ] `;
+    }
     return `${sibling.indent}${sibling.marker} `;
+  }
+  if (parsed.kind === 'task') {
+    return `${nextIndent}${parsed.marker} [ ] `;
   }
   return `${nextIndent}${parsed.marker} `;
 }
@@ -198,7 +225,9 @@ function computeEnterListEdit(state: EditorState): ListEdit | null {
 
   const nextPrefix = parsed.kind === 'ordered' && parsed.orderedNumber !== null
     ? `${parsed.indent}${parsed.orderedNumber + 1}. `
-    : `${parsed.indent}${parsed.marker} `;
+    : parsed.kind === 'task'
+      ? `${parsed.indent}${parsed.marker} [ ] `
+      : `${parsed.indent}${parsed.marker} `;
   return {
     changes: { from: range.from, to: range.to, insert: `\n${nextPrefix}` },
     selection: EditorSelection.cursor(range.from + 1 + nextPrefix.length),
@@ -241,6 +270,67 @@ class ListMarkerWidget extends WidgetType {
   }
 }
 
+class TaskCheckboxWidget extends WidgetType {
+  constructor(readonly checked: boolean) {
+    super();
+  }
+
+  eq(other: TaskCheckboxWidget): boolean {
+    return this.checked === other.checked;
+  }
+
+  toDOM(): HTMLElement {
+    const wrapper = createSpan({
+      cls: 'jp-md-list-marker jp-md-task-marker',
+    });
+    const checkbox = wrapper.createEl('input', {
+      cls: 'task-list-item-checkbox jp-md-task-checkbox',
+      attr: {
+        type: 'checkbox',
+        tabindex: '-1',
+      },
+    });
+    checkbox.checked = this.checked;
+    return wrapper;
+  }
+
+  ignoreEvent(event: Event): boolean {
+    return event.type === 'mousedown' || event.type === 'click';
+  }
+}
+
+function isTaskCheckboxTarget(target: EventTarget | null): HTMLInputElement | null {
+  if (!target || typeof target !== 'object') return null;
+  const el = target as Element;
+  if (typeof el.closest !== 'function') return null;
+  const hit = el.closest('.jp-md-task-checkbox');
+  return hit ? (hit as HTMLInputElement) : null;
+}
+
+function toggleTaskAtDOM(view: EditorView, checkbox: HTMLInputElement): boolean {
+  if (view.state.readOnly) return false;
+  let pos: number;
+  try {
+    pos = view.posAtDOM(checkbox);
+  } catch {
+    return false;
+  }
+  const line = view.state.doc.lineAt(pos);
+  if (isLineFenced(view.state.doc, line.number)) return false;
+  const parsed = parseMarkdownListLine(line.text);
+  if (!parsed || parsed.kind !== 'task') return false;
+  const bracketOffset = line.text.indexOf('[', parsed.indent.length + parsed.marker.length);
+  if (bracketOffset < 0) return false;
+  const checkPos = line.from + bracketOffset + 1;
+  const nextChar = parsed.taskChecked ? ' ' : 'x';
+  view.dispatch({
+    changes: { from: checkPos, to: checkPos + 1, insert: nextChar },
+    annotations: listEditAnnotation.of(true),
+    userEvent: 'input.task.toggle',
+  });
+  return true;
+}
+
 function buildListDecorations(state: EditorState): ListDecorationState {
   const visual = [];
   const atomic = [];
@@ -270,16 +360,19 @@ function buildListDecorations(state: EditorState): ListDecorationState {
     if (!parsed) continue;
 
     const markerWidth = computeMarkerWidth(parsed);
+    const doneClass = parsed.kind === 'task' && parsed.taskChecked ? ' jp-md-task-done' : '';
     visual.push(
       Decoration.line({
         attributes: {
-          class: `jp-md-list-line jp-md-list-line--${parsed.kind}`,
+          class: `jp-md-list-line jp-md-list-line--${parsed.kind}${doneClass}`,
           style: `--jp-list-depth: ${parsed.depth}; --jp-list-marker-width: ${markerWidth};`,
         },
       }).range(line.from),
     );
     const replaceRange = Decoration.replace({
-      widget: new ListMarkerWidget(parsed.kind, parsed.depth, parsed.marker),
+      widget: parsed.kind === 'task'
+        ? new TaskCheckboxWidget(parsed.taskChecked === true)
+        : new ListMarkerWidget(parsed.kind, parsed.depth, parsed.marker),
     }).range(line.from, line.from + parsed.prefixLength);
     visual.push(replaceRange);
     atomic.push(replaceRange);
@@ -447,6 +540,16 @@ function indentListLine(view: EditorView): boolean {
         orderedNumber: nextNum,
         prefixLength: nextPrefix.length,
       };
+    } else if (parsed.kind === 'task') {
+      const checkChar = parsed.taskChecked ? 'x' : ' ';
+      nextPrefix = `${nextIndent}${parsed.marker}${parsed.space}[${checkChar}] `;
+      nextParsed = {
+        ...parsed,
+        indent: nextIndent,
+        indentWidth: nextWidth,
+        depth: measureDepth(nextWidth),
+        prefixLength: nextPrefix.length,
+      };
     } else {
       nextPrefix = `${nextIndent}${parsed.marker}${parsed.space}`;
       nextParsed = {
@@ -511,6 +614,16 @@ function outdentListLine(view: EditorView): boolean {
         orderedNumber: nextNum,
         prefixLength: nextPrefix.length,
       };
+    } else if (parsed.kind === 'task') {
+      const checkChar = parsed.taskChecked ? 'x' : ' ';
+      nextPrefix = `${nextIndent}${parsed.marker}${parsed.space}[${checkChar}] `;
+      nextParsed = {
+        ...parsed,
+        indent: nextIndent,
+        indentWidth: nextWidth,
+        depth: measureDepth(nextWidth),
+        prefixLength: nextPrefix.length,
+      };
     } else {
       nextPrefix = `${nextIndent}${parsed.marker}${parsed.space}`;
       nextParsed = {
@@ -558,22 +671,17 @@ export function markdownLists(options: MarkdownListsOptions = {}): Extension {
       { key: 'Shift-Tab', run: outdentListLine },
     ]),
     EditorView.domEventHandlers({
-      beforeinput: (event, view) => {
-        if (event.isComposing || view.composing) return false;
-        if (event.inputType === 'insertLineBreak' || event.inputType === 'insertParagraph') {
-          if (continueListOnEnter(view)) {
-            event.preventDefault();
-            return true;
-          }
-          return false;
-        }
-        if (event.inputType === 'deleteContentBackward') {
-          if (backspaceListPrefix(view)) {
-            event.preventDefault();
-            return true;
-          }
-        }
-        return false;
+      mousedown: (event, view) => {
+        const checkbox = isTaskCheckboxTarget(event.target);
+        if (!checkbox) return false;
+        event.preventDefault();
+        toggleTaskAtDOM(view, checkbox);
+        return true;
+      },
+      click: (event) => {
+        if (!isTaskCheckboxTarget(event.target)) return false;
+        event.preventDefault();
+        return true;
       },
     }),
   ];
@@ -582,6 +690,40 @@ export function markdownLists(options: MarkdownListsOptions = {}): Extension {
     extensions.push(
       EditorState.transactionFilter.of(tr => {
         if (tr.annotation(listEditAnnotation) || !tr.docChanged) return tr;
+        if (tr.isUserEvent('delete.backward') && tr.startState.selection.ranges.length === 1) {
+          let deleteCount = 0;
+          let delFrom = 0;
+          let delTo = 0;
+          let delInsert = '';
+          tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+            deleteCount += 1;
+            delFrom = fromA;
+            delTo = toA;
+            delInsert = inserted.toString();
+          });
+          if (deleteCount === 1 && delInsert === '' && delTo > delFrom) {
+            const line = tr.startState.doc.lineAt(delFrom);
+            if (!isLineFenced(tr.startState.doc, line.number)) {
+              const parsed = parseMarkdownListLine(line.text);
+              if (
+                parsed
+                && parsed.indent.length > 0
+                && delFrom === line.from
+                && delTo === line.from + parsed.prefixLength
+              ) {
+                const newPrefix = computeOutdentedPrefix(tr.startState.doc, line.number, parsed);
+                return {
+                  changes: { from: delFrom, to: delTo, insert: newPrefix },
+                  selection: EditorSelection.cursor(line.from + newPrefix.length),
+                  annotations: listEditAnnotation.of(true),
+                  userEvent: 'delete.backward',
+                  scrollIntoView: true,
+                };
+              }
+            }
+          }
+          return tr;
+        }
         if (
           !tr.isUserEvent('input')
           || tr.isUserEvent('input.paste')

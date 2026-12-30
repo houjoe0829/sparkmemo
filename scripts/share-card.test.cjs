@@ -51,8 +51,8 @@ function createMockCanvas() {
     drawImage(...args) { calls.push(['drawImage', ...args]); },
     beginPath() {},
     closePath() {},
-    moveTo() {},
-    lineTo() {},
+    moveTo(...args) { calls.push(['moveTo', ...args]); },
+    lineTo(...args) { calls.push(['lineTo', ...args]); },
     arc() {},
     arcTo() {},
     quadraticCurveTo() {},
@@ -272,4 +272,43 @@ test('renderShareCardToCanvas draws all four themes and toggle combinations with
   assert.ok(!bareTexts.includes('20:43'));
   assert.ok(!bareTexts.includes('杭州市'));
   assert.ok(!bareTexts.includes('Spark Memo'));
+});
+
+test('share card parses underscore italic, bold-italic, and horizontal rules safely', () => {
+  const sc = loadShareCard();
+  const runs = sc.parseInlineRuns('_斜体_ 和 foo_bar_baz 和 ***粗斜体*** 和 ___下划线粗斜体___ 和 foo__bar__baz');
+  assert.ok(runs.some(r => r.kind === 'italic' && r.text === '斜体'));
+  assert.ok(runs.some(r => r.kind === 'bold-italic' && r.text === '粗斜体'));
+  assert.ok(runs.some(r => r.kind === 'bold-italic' && r.text === '下划线粗斜体'));
+  assert.ok(runs.some(r => r.kind === 'text' && r.text.includes('foo_bar_baz')));
+  assert.ok(runs.some(r => r.kind === 'text' && r.text.includes('foo__bar__baz')));
+
+  const content = sc.prepareShareCardContent([
+    '---',
+    '上段文字',
+    '---',
+    '',
+    '***',
+    '___',
+  ].join('\n'));
+  const dividers = content.blocks.filter(b => b.type === 'divider');
+  assert.equal(dividers.length, 3);
+  const paragraph = content.blocks.find(b => b.type === 'paragraph');
+  assert.ok(paragraph);
+
+  for (const theme of sc.SHARE_CARD_THEMES) {
+    const canvas = createMockCanvas();
+    sc.renderShareCardToCanvas(canvas, {
+      dateLabel: '2026年12月30日 周三',
+      timestamp: '21:20',
+      content,
+      images: [],
+      options: { theme, showTime: true, showLocation: false, showWatermark: true },
+      accentColor: '#7c3aed',
+      labels: { audioLabel: '语音录音', emptyLabel: '（空 memo）', watermark: 'Spark Memo' },
+    });
+    const horizontalLines = canvas.calls.filter(c => c[0] === 'lineTo');
+    // Header divider + 3 content dividers + footer divider = 5 horizontal lines
+    assert.equal(horizontalLines.length, 5);
+  }
 });

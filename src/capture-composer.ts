@@ -2,7 +2,13 @@ import { history, historyKeymap, standardKeymap } from '@codemirror/commands';
 import { EditorSelection, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 
+import {
+  applyMarkdownFormat,
+  markdownEditing,
+  type MarkdownFormatAction,
+} from './markdown-editing';
 import { markdownLists } from './markdown-lists';
+import { markdownLivePreview } from './markdown-live-preview';
 import {
   clampSelectionOutsideNoteReferences,
   noteReferencePills,
@@ -29,6 +35,7 @@ export interface CaptureComposerHandle {
   readonly isCodeMirror: boolean;
   focus(options?: FocusOptions): void;
   scrollToEnd(): void;
+  applyFormat?(action: MarkdownFormatAction): boolean;
   destroy(): void;
 }
 
@@ -81,6 +88,8 @@ export function createCaptureComposer(
       noteReferencePills(),
       tagPills(),
       markdownLists({ handleRawNewlineFallback: options.isMobile === true }),
+      markdownLivePreview({ handleRawNewlineFallback: options.isMobile === true }),
+      markdownEditing(),
       keymap.of([...historyKeymap, ...standardKeymap]),
       EditorView.lineWrapping,
       EditorView.editorAttributes.of({ class: 'jp-capture-editor' }),
@@ -208,6 +217,10 @@ export function createCaptureComposer(
     scrollToEnd() {
       if (destroyed) return;
       editor.scrollDOM.scrollTop = editor.scrollDOM.scrollHeight;
+    },
+    applyFormat(action: MarkdownFormatAction): boolean {
+      if (destroyed) return false;
+      return applyMarkdownFormat(editor, action);
     },
     destroy() {
       if (destroyed) return;

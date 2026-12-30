@@ -29,6 +29,7 @@ const {
   buildEntryLine,
   parseJournalEntries,
   replaceEntryTextInSection,
+  splitMarkdownBlocks,
   stripAttachmentEmbeds,
 } = loadModule('src/section.ts');
 
@@ -141,4 +142,93 @@ test('section helpers preserve historical entries and round-trip nested list ind
   );
   assert.ok(updated.startsWith('## Memo\n- 09:00 历史条目  \n  第二行\n'));
   assert.ok(updated.includes('- 10:00 待编辑  \n  - 子项  \n    - 孙项'));
+});
+
+test('parseMarkdownListLine parses task lists and rejects malformed task syntax', () => {
+  assert.deepEqual(parseMarkdownListLine('- [ ] todo'), {
+    kind: 'task',
+    indent: '',
+    indentWidth: 0,
+    depth: 0,
+    marker: '-',
+    orderedNumber: null,
+    space: ' ',
+    prefixLength: 6,
+    content: 'todo',
+    taskChecked: false,
+  });
+  const checked = parseMarkdownListLine('  * [X] done');
+  assert.equal(checked.kind, 'task');
+  assert.equal(checked.depth, 1);
+  assert.equal(checked.taskChecked, true);
+  assert.equal(checked.prefixLength, 8);
+  assert.equal(checked.content, 'done');
+
+  const noSpace = parseMarkdownListLine('- [ ]no-space');
+  assert.equal(noSpace.kind, 'bullet');
+});
+
+test('task list raw newline fallback continues unchecked, outdents, exits, and preserves mobile outdent backspace', () => {
+  let state = createState('- [x] done');
+  state = typeNewline(state);
+  assert.equal(state.doc.toString(), '- [x] done\n- [ ] ');
+  assert.equal(state.selection.main.head, 17);
+
+  state = createState('- [ ] parent\n  - [ ] ');
+  state = typeNewline(state);
+  assert.equal(state.doc.toString(), '- [ ] parent\n- [ ] ');
+  state = typeNewline(state);
+  assert.equal(state.doc.toString(), '- [ ] parent\n');
+
+  // Mobile atomic prefix deletion on indented task/bullet item outdents instead of erasing prefix outright.
+  const nestedTask = createState('- [ ] parent\n  - [x] child');
+  const outdentedTask = nestedTask.update({
+    changes: { from: 13, to: 21, insert: '' },
+    userEvent: 'delete.backward',
+  }).state;
+  assert.equal(outdentedTask.doc.toString(), '- [ ] parent\n- [ ] child');
+
+  const nestedBullet = createState('- parent\n  - child');
+  const outdentedBullet = nestedBullet.update({
+    changes: { from: 9, to: 13, insert: '' },
+    userEvent: 'delete.backward',
+  }).state;
+  assert.equal(outdentedBullet.doc.toString(), '- parent\n- child');
+});
+
+test('section helpers keep fenced code blocks clean without soft breaks and split quote continuations', () => {
+  const input = [
+    '说明',
+    '```js',
+    'const a = 1;',
+    '',
+    'const b = 2;',
+    '```',
+    '结束',
+  ].join('\n');
+  const saved = buildEntryLine(input, '18:00');
+  assert.equal(
+    saved,
+    [
+      '- 18:00 说明  ',
+      '  ```js',
+      '  const a = 1;',
+      '',
+      '  const b = 2;',
+      '  ```',
+      '  结束',
+    ].join('\n'),
+  );
+  const parsed = parseJournalEntries(saved, DEFAULT_SETTINGS.timestampPattern);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].text, '说明  \n```js\nconst a = 1;\n\nconst b = 2;\n```\n结束');
+
+  assert.deepEqual(
+    splitMarkdownBlocks('> 第一句\n> 第二句\n普通段落'),
+    ['> 第一句\n> 第二句', '普通段落'],
+  );
+  assert.deepEqual(
+    splitMarkdownBlocks('- 列表项\n> 引用\n正文'),
+    ['- 列表项', '> 引用', '正文'],
+  );
 });

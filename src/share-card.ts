@@ -36,7 +36,7 @@ export interface ShareCardImageRef {
   alt?: string;
 }
 
-export type ShareCardRunKind = 'text' | 'bold' | 'italic' | 'code' | 'tag' | 'link' | 'highlight' | 'strike';
+export type ShareCardRunKind = 'text' | 'bold' | 'italic' | 'bold-italic' | 'code' | 'tag' | 'link' | 'highlight' | 'strike';
 
 export interface ShareCardInlineRun {
   text: string;
@@ -48,7 +48,8 @@ export type ShareCardBlock =
   | { type: 'quote'; runs: ShareCardInlineRun[] }
   | { type: 'heading'; level: number; runs: ShareCardInlineRun[] }
   | { type: 'list'; marker: string; runs: ShareCardInlineRun[]; indent: number }
-  | { type: 'code'; lines: string[] };
+  | { type: 'code'; lines: string[] }
+  | { type: 'divider' };
 
 export interface PreparedShareCardContent {
   blocks: ShareCardBlock[];
@@ -120,6 +121,9 @@ const QUOTE_RE = /^\s*>\s?(.*)$/;
 const TASK_LIST_RE = /^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/;
 const UNORDERED_LIST_RE = /^(\s*)[-*+]\s+(.*)$/;
 const ORDERED_LIST_RE = /^(\s*)(\d+[.)])\s+(.*)$/;
+const HR_HYPHEN_RE = /^ {0,3}(?:-[ \t]*){3,}$/;
+const HR_OTHER_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const ASCII_WORD_RE = /[A-Za-z0-9]/;
 const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const NO_LINE_START_RE = /^[，。！？、：；）】」』》.,!?;:)\]]$/;
 const ESCAPABLE_MD_RE = /[\\`*_{}[\]()#+\-.!~|<>]/;
@@ -645,27 +649,89 @@ export function parseInlineRuns(text: string): ShareCardInlineRun[] {
       }
     }
 
-    // Bold **...** or __...__
-    if ((text[i] === '*' && text[i + 1] === '*') || (text[i] === '_' && text[i + 1] === '_')) {
-      const delim = text.slice(i, i + 2);
-      const close = text.indexOf(delim, i + 2);
-      if (close > i + 2) {
-        flushPlain();
-        pushRun(runs, text.slice(i + 2, close), 'bold');
-        i = close + 2;
-        continue;
-      }
-    }
+    // Bold-italic / Bold / Italic runs (* or _): consume whole underscore run when ASCII-word-adjacent
+    if (text[i] === '_' || text[i] === '*') {
+      const ch = text[i];
+      let runEnd = i;
+      while (runEnd < text.length && text[runEnd] === ch) runEnd += 1;
+      const runLen = runEnd - i;
 
-    // Italic *...* (skip stray list stars or spaces right after opening)
-    if (text[i] === '*' && text[i + 1] !== ' ' && text[i + 1] !== '*') {
-      const close = text.indexOf('*', i + 1);
-      if (close > i + 1 && text[close - 1] !== ' ') {
-        flushPlain();
-        pushRun(runs, text.slice(i + 1, close), 'italic');
-        i = close + 1;
+      if (ch === '_' && i > 0 && ASCII_WORD_RE.test(text[i - 1])) {
+        plain += text.slice(i, runEnd);
+        i = runEnd;
         continue;
       }
+
+      if (runLen >= 3) {
+        if (i + 3 < text.length && !/\s/.test(text[i + 3])) {
+          const delim = ch.repeat(3);
+          let search = i + 3;
+          let close = -1;
+          while (search <= text.length - 3) {
+            const hit = text.indexOf(delim, search);
+            if (hit === -1) break;
+            const afterOk = ch !== '_' || hit + 3 >= text.length || !ASCII_WORD_RE.test(text[hit + 3]);
+            if (hit > i + 3 && !/\s/.test(text[hit - 1]) && afterOk) {
+              close = hit;
+              break;
+            }
+            search = hit + 1;
+          }
+          if (close > i + 3) {
+            flushPlain();
+            pushRun(runs, text.slice(i + 3, close), 'bold-italic');
+            i = close + 3;
+            continue;
+          }
+        }
+      }
+
+      if (runLen >= 2) {
+        const delim = ch.repeat(2);
+        let search = i + 2;
+        let close = -1;
+        while (search <= text.length - 2) {
+          const hit = text.indexOf(delim, search);
+          if (hit === -1) break;
+          const afterOk = ch !== '_' || hit + 2 >= text.length || !ASCII_WORD_RE.test(text[hit + 2]);
+          if (hit > i + 2 && afterOk) {
+            close = hit;
+            break;
+          }
+          search = hit + 1;
+        }
+        if (close > i + 2) {
+          flushPlain();
+          pushRun(runs, text.slice(i + 2, close), 'bold');
+          i = close + 2;
+          continue;
+        }
+      }
+
+      if (runLen === 1 && i + 1 < text.length && !/\s/.test(text[i + 1])) {
+        let search = i + 1;
+        let close = -1;
+        while (search < text.length) {
+          const hit = text.indexOf(ch, search);
+          if (hit === -1) break;
+          const afterOk = ch !== '_' || hit + 1 >= text.length || !ASCII_WORD_RE.test(text[hit + 1]);
+          if (hit > i + 1 && !/\s/.test(text[hit - 1]) && afterOk) {
+            close = hit;
+            break;
+          }
+          search = hit + 1;
+        }
+        if (close > i + 1) {
+          flushPlain();
+          pushRun(runs, text.slice(i + 1, close), 'italic');
+          i = close + 1;
+          continue;
+        }
+      }
+
+      plain += text.slice(i, runEnd);
+      i = runEnd;
+      continue;
     }
 
     plain += text[i];
@@ -676,14 +742,32 @@ export function parseInlineRuns(text: string): ShareCardInlineRun[] {
   return runs;
 }
 
+function isHorizontalRuleLine(lines: string[], idx: number, prevWasFenceClose: boolean): boolean {
+  const line = lines[idx];
+  if (HR_OTHER_RE.test(line)) return true;
+  if (!HR_HYPHEN_RE.test(line)) return false;
+  if (idx === 0 || prevWasFenceClose) return true;
+  const prev = lines[idx - 1];
+  if (prev.trim().length === 0) return true;
+  if (HEADING_RE.test(prev) || QUOTE_RE.test(prev) || TASK_LIST_RE.test(prev) || UNORDERED_LIST_RE.test(prev) || ORDERED_LIST_RE.test(prev)) {
+    return true;
+  }
+  if (HR_OTHER_RE.test(prev) || HR_HYPHEN_RE.test(prev)) {
+    return isHorizontalRuleLine(lines, idx - 1, false);
+  }
+  return false;
+}
+
 function parseBodyBlocks(bodyText: string): ShareCardBlock[] {
   const blocks: ShareCardBlock[] = [];
   const lines = bodyText.split('\n');
   let i = 0;
+  let lastWasFenceClose = false;
 
   while (i < lines.length) {
     const line = lines[i];
     if (line.trim().length === 0) {
+      lastWasFenceClose = false;
       i += 1;
       continue;
     }
@@ -698,10 +782,20 @@ function parseBodyBlocks(bodyText: string): ShareCardBlock[] {
         codeLines.push(lines[i]);
         i += 1;
       }
+      lastWasFenceClose = i < lines.length;
       if (i < lines.length) i += 1;
       blocks.push({ type: 'code', lines: codeLines.length > 0 ? codeLines : [''] });
       continue;
     }
+
+    // Horizontal rule (avoid misclassifying setext H2 underline right after paragraph text)
+    if (isHorizontalRuleLine(lines, i, lastWasFenceClose)) {
+      lastWasFenceClose = false;
+      blocks.push({ type: 'divider' });
+      i += 1;
+      continue;
+    }
+    lastWasFenceClose = false;
 
     // Heading
     const heading = HEADING_RE.exec(line);
@@ -758,6 +852,7 @@ function parseBodyBlocks(bodyText: string): ShareCardBlock[] {
       if (
         next.trim().length === 0 ||
         FENCE_OPEN_RE.test(next) ||
+        HR_OTHER_RE.test(next) ||
         HEADING_RE.test(next) ||
         QUOTE_RE.test(next) ||
         TASK_LIST_RE.test(next) ||
@@ -1231,6 +1326,7 @@ function fontForRun(kind: ShareCardRunKind, size: number, palette: ShareCardThem
   const family = isHeading ? palette.fontHeading : palette.fontBody;
   if (kind === 'code') return `400 ${Math.max(12.5, size - 2)}px ${palette.fontCode}`;
   if (kind === 'tag') return `500 ${Math.max(13, size - 3)}px ${SANS_FONT}`;
+  if (kind === 'bold-italic') return `italic 600 ${size}px ${family}`;
   if (kind === 'bold' || isHeading) return `600 ${size}px ${family}`;
   if (kind === 'italic') return `italic ${palette.fontBodyWeight} ${size}px ${family}`;
   return `${palette.fontBodyWeight} ${size}px ${family}`;
@@ -1282,6 +1378,19 @@ function measureLayout(ctx: CanvasRenderingContext2D, input: ShareCardRenderInpu
   for (let idx = 0; idx < rawBlocks.length; idx++) {
     const block = rawBlocks[idx];
     const isLast = idx === rawBlocks.length - 1;
+    if (block.type === 'divider') {
+      layoutBlocks.push({
+        block,
+        lines: [],
+        codeLines: [],
+        fontSize: 0,
+        lineHeight: 0,
+        indentPx: 0,
+        height: 16,
+        gapAfter: isLast ? 0 : 12,
+      });
+      continue;
+    }
     if (block.type === 'code') {
       const fontSize = 13.5;
       const lineHeight = 22;
@@ -1628,6 +1737,17 @@ export function renderShareCardToCanvas(canvas: CanvasLike, input: ShareCardRend
   } else {
     for (const item of metrics.blocks) {
       const b = item.block;
+      if (b.type === 'divider') {
+        const lineY = y + item.height / 2;
+        ctx.strokeStyle = palette.divider;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(contentX, lineY);
+        ctx.lineTo(contentX + metrics.contentWidth, lineY);
+        ctx.stroke();
+        y += item.height + item.gapAfter;
+        continue;
+      }
       if (b.type === 'code') {
         traceRoundedRect(ctx, contentX, y, metrics.contentWidth, item.height, 10);
         ctx.fillStyle = palette.codeBg;

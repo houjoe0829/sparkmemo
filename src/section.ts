@@ -316,7 +316,9 @@ export function splitMarkdownBlocks(text: string): string[] {
   let current: string[] = [];
   let fence: string | null = null;
   let inList = false;
+  let inQuote = false;
   const listStart = /^\s*(?:[-*+]|\d+[.)])\s+/;
+  const quoteStart = /^\s*>/;
 
   const flush = () => {
     if (current.length > 0) {
@@ -335,15 +337,30 @@ export function splitMarkdownBlocks(text: string): string[] {
     }
     if (marker) {
       fence = marker;
+      inList = false;
+      inQuote = false;
       current.push(line);
       continue;
     }
     if (line.trim().length === 0) {
       flush();
       inList = false;
+      inQuote = false;
       continue;
     }
-    if (listStart.test(line)) {
+    if (quoteStart.test(line)) {
+      if (inList) {
+        flush();
+        inList = false;
+      }
+      inQuote = true;
+    } else if (inQuote) {
+      flush();
+      inQuote = false;
+      if (listStart.test(line)) {
+        inList = true;
+      }
+    } else if (listStart.test(line)) {
       inList = true;
     } else if (inList && !/^\s{2,}/.test(line)) {
       // A non-indented, non-list line right after a list is a markdown "lazy
@@ -385,18 +402,54 @@ export function buildEntryLine(text: string, ts: string): string {
   if (normalized.trim().length === 0) return `- ${ts} `;
 
   const parts: string[] = [];
+  const inFenceFlags: boolean[] = [];
+  let openFence: { char: string; len: number } | null = null;
+  const fenceRe = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
   for (const raw of normalized.split('\n')) {
+    const fenceMatch = raw.match(fenceRe);
+    if (openFence) {
+      const isClose = Boolean(
+        fenceMatch
+        && fenceMatch[1][0] === openFence.char
+        && fenceMatch[1].length >= openFence.len
+        && !fenceMatch[2].trim(),
+      );
+      if (raw.trim().length === 0) {
+        parts.push('');
+        inFenceFlags.push(true);
+      } else {
+        const line = raw
+          .replace(/^[ \t]+/, ws => ws.replace(/\t/g, '  '))
+          .replace(/\s+$/, '');
+        parts.push(line);
+        inFenceFlags.push(true);
+      }
+      if (isClose) openFence = null;
+      continue;
+    }
+
     if (raw.trim().length === 0) {
       if (parts.length === 0 || parts[parts.length - 1] === '') continue;
       parts.push('');
+      inFenceFlags.push(false);
       continue;
     }
     const line = raw
       .replace(/^[ \t]+/, ws => ws.replace(/\t/g, '  '))
       .replace(/\s+$/, '');
     parts.push(parts.length === 0 ? line.replace(/^ +/, '') : line);
+    if (fenceMatch) {
+      openFence = { char: fenceMatch[1][0], len: fenceMatch[1].length };
+      inFenceFlags.push(true);
+    } else {
+      inFenceFlags.push(false);
+    }
   }
-  while (parts.length > 0 && parts[parts.length - 1] === '') parts.pop();
+  while (parts.length > 0 && parts[parts.length - 1] === '') {
+    parts.pop();
+    inFenceFlags.pop();
+  }
   if (parts.length === 1) {
     return `- ${ts} ${parts[0]}`;
   }
@@ -405,10 +458,10 @@ export function buildEntryLine(text: string, ts: string): string {
     .map((line, idx) => {
       const body =
         idx === 0 ? `- ${ts} ${line}` : line.length === 0 ? '' : `  ${line}`;
-      // A soft break is only meaningful between two non-blank lines — before a
-      // blank line the paragraph already ends.
+      // A soft break is only meaningful between two non-blank lines outside
+      // fenced code blocks — before a blank line the paragraph already ends.
       const next = parts[idx + 1];
-      const softBreak = line.length > 0 && next !== undefined && next.length > 0;
+      const softBreak = !inFenceFlags[idx] && line.length > 0 && next !== undefined && next.length > 0;
       return softBreak ? `${body}  ` : body;
     })
     .join('\n');
