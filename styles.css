@@ -4022,8 +4022,8 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
   height: 14px;
 }
 
-/* Full-width home feed: remove left timeline rail/dots, merge timestamp into card */
-.jp-timeline--feed {
+/* Full-width feed across all memo views: remove left timeline rail/dots, merge timestamp into card */
+.jp-timeline--capture {
   padding-top: 8px;
 }
 .jp-timeline--feed .jp-timeline-day {
@@ -4031,7 +4031,7 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
 }
 
 .jp-timeline--feed .jp-timeline-day::before,
-.jp-timeline--feed .jp-timeline-dot,
+.jp-timeline--feed .jp-timeline-dot:not(.jp-timeline-dot--anniversary):not(.jp-timeline-dot--random),
 .jp-timeline--feed .jp-timeline-entry.jp-timeline-entry--header::before,
 .jp-timeline--feed .jp-timeline-entry-head::before,
 .jp-timeline--feed .jp-timeline-entry-head .jp-timestamp::after {
@@ -4039,10 +4039,27 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
 }
 
 .jp-timeline--feed .jp-timeline-entry--header {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
   margin-bottom: 10px;
 }
 
+.jp-timeline--feed .jp-timeline-dot--anniversary,
+.jp-timeline--feed .jp-timeline-dot--random {
+  position: static;
+  left: auto;
+  top: auto;
+  width: 16px;
+  height: 22px;
+  margin-top: 2px;
+  background: transparent;
+  flex: 0 0 auto;
+}
+
 .jp-timeline--feed .jp-timeline-header-card {
+  flex: 1 1 auto;
+  min-width: 0;
   padding: 2px 0;
   align-items: center;
 }
@@ -4098,6 +4115,12 @@ body.is-mobile .jp-timeline-entry .jp-timeline-bubble :is(input, textarea, [cont
 
 .jp-timeline--feed .jp-timeline-entry--just-added .jp-timeline-bubble {
   animation: none;
+}
+
+body.is-mobile .jp-timeline--feed .jp-timeline-bubble.jp-entry-menu-target {
+  border-radius: var(--jp-radius-md, 8px);
+  padding: 4px 6px;
+  margin: -4px -6px;
 }
 
 .jp-conflict-banner-info {

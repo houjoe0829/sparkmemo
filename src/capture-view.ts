@@ -4365,8 +4365,9 @@ export class JournalCaptureView extends ItemView {
 
   private syncTimelineLayoutMode(): void {
     if (!this.timelineEl) return;
-    const isFeed = this.currentTab === 'capture' && this.activeThreadKey === null;
-    this.timelineEl.toggleClass('jp-timeline--feed', isFeed);
+    this.timelineEl.addClass('jp-timeline--feed');
+    const isCaptureHome = this.currentTab === 'capture' && this.activeThreadKey === null;
+    this.timelineEl.toggleClass('jp-timeline--capture', isCaptureHome);
   }
 
   private syncComposerCompactState(): void {
