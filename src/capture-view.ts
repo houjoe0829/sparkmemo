@@ -343,6 +343,9 @@ export class JournalCaptureView extends ItemView {
   private onThisDayRefreshVersion = 0;
   private composerFocused = false;
   private composerBlurTimer: number | null = null;
+  private composerActionPointerTimer: number | null = null;
+  private activePlusMenu: Menu | null = null;
+  private composerFilePickerPending = false;
   private dayNavEl!: HTMLElement;
   private prevDayBtn!: HTMLButtonElement;
   private nextDayBtn!: HTMLButtonElement;
@@ -628,36 +631,7 @@ export class JournalCaptureView extends ItemView {
     this.buildOnThisDayBar();
     this.buildTimeline(this.capturePaneEl);
     this.syncTimelineLayoutMode();
-    this.registerDomEvent(this.inputCardEl, 'click', (e: MouseEvent) => {
-      if (!this.inputCardEl.hasClass('jp-capture-card--compact')) return;
-      const target = e.target;
-      if (target instanceof HTMLElement && target.closest('button')) return;
-      this.focusComposer();
-    });
-    this.registerDomEvent(this.inputCardEl, 'focusin', () => {
-      if (typeof this.composerBlurTimer === 'number') {
-        window.clearTimeout(this.composerBlurTimer);
-        this.composerBlurTimer = null;
-      }
-      if (!this.composerFocused) {
-        this.composerFocused = true;
-        this.syncComposerCompactState();
-      }
-    });
-    this.registerDomEvent(this.inputCardEl, 'focusout', () => {
-      if (typeof this.composerBlurTimer === 'number') {
-        window.clearTimeout(this.composerBlurTimer);
-      }
-      this.composerBlurTimer = window.setTimeout(() => {
-        this.composerBlurTimer = null;
-        const active = this.inputCardEl?.ownerDocument?.activeElement ?? null;
-        const stillInside = active !== null && this.inputCardEl.contains(active);
-        if (this.composerFocused !== stillInside) {
-          this.composerFocused = stillInside;
-          this.syncComposerCompactState();
-        }
-      }, 0);
-    });
+    this.setupComposerCompactListeners();
     this.buildZenExitButton(root as HTMLElement);
     // Apply before the first async render so a remembered Zen view never flashes the tabs.
     this.applyZenMode(this.plugin.settings.captureZenMode === true);
@@ -823,6 +797,12 @@ export class JournalCaptureView extends ItemView {
       window.clearTimeout(this.composerBlurTimer);
       this.composerBlurTimer = null;
     }
+    if (typeof this.composerActionPointerTimer === 'number') {
+      window.clearTimeout(this.composerActionPointerTimer);
+      this.composerActionPointerTimer = null;
+    }
+    this.activePlusMenu = null;
+    this.composerFilePickerPending = false;
     if (this.intersectionObs) {
       this.intersectionObs.disconnect();
       this.intersectionObs = null;
@@ -1889,8 +1869,8 @@ export class JournalCaptureView extends ItemView {
       if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
     }, true);
 
-    // Hidden file input for image upload
-    const fileInput = this.inputCardEl.createEl('input', {
+    // Hidden file input for image upload (attached to capture pane so click() never bubbles into inputCardEl)
+    const fileInput = root.createEl('input', {
       cls: 'jp-capture-image-input',
       attr: {
         type: 'file',
@@ -1899,7 +1879,11 @@ export class JournalCaptureView extends ItemView {
       },
     });
     fileInput.hide();
+    fileInput.addEventListener('cancel', () => {
+      this.composerFilePickerPending = false;
+    });
     fileInput.addEventListener('change', () => this.runAttachmentAction(async () => {
+      this.composerFilePickerPending = false;
       const files = fileInput.files;
       if (!files || files.length === 0) return;
       const images = Array.from(files).filter(f => f.type.startsWith('image/'));
@@ -1908,10 +1892,10 @@ export class JournalCaptureView extends ItemView {
       await this.addImageFiles(images);
     }));
 
-    // Hidden file input for generic-file upload. Accepts any type; images
-    // picked through here still get routed to the image pipeline (with
+    // Hidden file input for generic-file upload (attached to capture pane so click() never bubbles into inputCardEl).
+    // Accepts any type; images picked through here still get routed to the image pipeline (with
     // compression) so users don't lose that automatically.
-    const genericFileInput = this.inputCardEl.createEl('input', {
+    const genericFileInput = root.createEl('input', {
       cls: 'jp-capture-image-input',
       attr: {
         type: 'file',
@@ -1919,7 +1903,11 @@ export class JournalCaptureView extends ItemView {
       },
     });
     genericFileInput.hide();
+    genericFileInput.addEventListener('cancel', () => {
+      this.composerFilePickerPending = false;
+    });
     genericFileInput.addEventListener('change', () => this.runAttachmentAction(async () => {
+      this.composerFilePickerPending = false;
       const files = genericFileInput.files;
       if (!files || files.length === 0) return;
       const arr = Array.from(files);
@@ -2567,6 +2555,11 @@ export class JournalCaptureView extends ItemView {
     };
 
     plusBtn.addEventListener('click', (evt: MouseEvent) => {
+      if (typeof this.composerActionPointerTimer === 'number') {
+        window.clearTimeout(this.composerActionPointerTimer);
+        this.composerActionPointerTimer = null;
+      }
+      this.composerFilePickerPending = false;
       // Audio is the exclusive kind: once a recording is pending, images and
       // files are blocked, and vice versa. Images and files can freely
       // combine with each other. Per-kind caps still apply.
@@ -2581,12 +2574,20 @@ export class JournalCaptureView extends ItemView {
       const micDisabled = hasImages || hasFiles || audioMaxedOut;
 
       const menu = new Menu();
+      this.activePlusMenu = menu;
+      menu.onHide(() => {
+        if (this.activePlusMenu === menu) {
+          this.activePlusMenu = null;
+          this.scheduleComposerBlurCheck();
+        }
+      });
       menu.addItem(item => item
         .setTitle(t('capture.uploadImage'))
         .setIcon('image')
         .setDisabled(imageDisabled)
         .onClick(() => {
           if (imageDisabled) return;
+          if (this.composerFocused) this.composerFilePickerPending = true;
           fileInput.click();
         }));
       menu.addItem(item => item
@@ -2595,6 +2596,7 @@ export class JournalCaptureView extends ItemView {
         .setDisabled(fileDisabled)
         .onClick(() => {
           if (fileDisabled) return;
+          if (this.composerFocused) this.composerFilePickerPending = true;
           genericFileInput.click();
         }));
       menu.addItem(item => item
@@ -2897,6 +2899,7 @@ export class JournalCaptureView extends ItemView {
     this.topPillRowEl.toggleClass('jp-capture-top-pill-row--empty',
       Array.from(this.topPillRowEl.children).every(child =>
         child.matches('.jp-capture-time-pill--hidden, .jp-location-pill--hidden')));
+    this.syncComposerCompactState();
   }
 
   /**
@@ -3051,6 +3054,7 @@ export class JournalCaptureView extends ItemView {
     if (btn.hasClass('is-loading')) return;
     btn.addClass('is-loading');
     btn.disabled = true;
+    this.syncComposerCompactState();
     try {
       const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, {
@@ -3081,6 +3085,7 @@ export class JournalCaptureView extends ItemView {
     } finally {
       btn.removeClass('is-loading');
       btn.disabled = !!this.pendingLocation;
+      this.syncComposerCompactState();
     }
   }
 
@@ -4363,11 +4368,128 @@ export class JournalCaptureView extends ItemView {
       && this.inputCardEl.contains(this.textareaEl.ownerDocument.activeElement)) this.focusComposer();
   }
 
+  private collapseComposerAfterSubmit(): void {
+    if (this.zenMode) {
+      this.focusZenComposer();
+      return;
+    }
+    if (typeof this.composerBlurTimer === 'number') {
+      window.clearTimeout(this.composerBlurTimer);
+      this.composerBlurTimer = null;
+    }
+    if (typeof this.composerActionPointerTimer === 'number') {
+      window.clearTimeout(this.composerActionPointerTimer);
+      this.composerActionPointerTimer = null;
+    }
+    this.composerFilePickerPending = false;
+    this.composerFocused = false;
+    this.closeTagSuggest();
+    this.closeMentionSuggest();
+    const active = this.inputCardEl?.ownerDocument?.activeElement ?? null;
+    const activeEl = this.getEventTargetElement(active);
+    if (activeEl && this.inputCardEl.contains(activeEl) && 'blur' in active && typeof active.blur === 'function') {
+      (active as { blur: () => void }).blur();
+    }
+  }
+
   private syncTimelineLayoutMode(): void {
     if (!this.timelineEl) return;
     this.timelineEl.addClass('jp-timeline--feed');
     const isCaptureHome = this.currentTab === 'capture' && this.activeThreadKey === null;
     this.timelineEl.toggleClass('jp-timeline--capture', isCaptureHome);
+  }
+
+  private getEventTargetElement(target: EventTarget | null): Element | null {
+    if (!target || typeof target !== 'object') return null;
+    if ('closest' in target && typeof target.closest === 'function') {
+      return target as Element;
+    }
+    if ('parentElement' in target) {
+      const parent = (target as { parentElement: unknown }).parentElement;
+      if (parent && typeof parent === 'object' && 'closest' in parent && typeof parent.closest === 'function') {
+        return parent as Element;
+      }
+    }
+    return null;
+  }
+
+  private scheduleComposerBlurCheck(): void {
+    if (typeof this.composerBlurTimer === 'number') {
+      window.clearTimeout(this.composerBlurTimer);
+    }
+    this.composerBlurTimer = window.setTimeout(() => {
+      this.composerBlurTimer = null;
+      if (
+        this.activePlusMenu !== null ||
+        this.composerFilePickerPending ||
+        typeof this.composerActionPointerTimer === 'number'
+      ) {
+        return;
+      }
+      const active = this.inputCardEl?.ownerDocument?.activeElement ?? null;
+      const stillInside = active !== null && this.inputCardEl.contains(active);
+      if (this.composerFocused && !stillInside) {
+        this.composerFocused = false;
+        this.syncComposerCompactState();
+      }
+    }, 0);
+  }
+
+  private setupComposerCompactListeners(): void {
+    this.registerDomEvent(this.inputCardEl, 'click', (e: MouseEvent) => {
+      if (!this.inputCardEl.hasClass('jp-capture-card--compact')) return;
+      const targetEl = this.getEventTargetElement(e.target);
+      if (targetEl?.closest('button, input, a, [role="button"]')) return;
+      this.focusComposer();
+    });
+    this.registerDomEvent(this.inputCardEl, 'mousedown', (e: MouseEvent) => {
+      const targetEl = this.getEventTargetElement(e.target);
+      if (targetEl?.closest('button')) {
+        e.preventDefault();
+      }
+    });
+    this.registerDomEvent(this.inputCardEl, 'pointerdown', (e: PointerEvent) => {
+      const targetEl = this.getEventTargetElement(e.target);
+      if (!targetEl?.closest('button')) return;
+      if (typeof this.composerActionPointerTimer === 'number') {
+        window.clearTimeout(this.composerActionPointerTimer);
+      }
+      this.composerActionPointerTimer = window.setTimeout(() => {
+        this.composerActionPointerTimer = null;
+        this.scheduleComposerBlurCheck();
+      }, 400);
+    });
+    this.registerDomEvent(this.inputCardEl, 'focusin', (e: FocusEvent) => {
+      if (typeof this.composerBlurTimer === 'number') {
+        window.clearTimeout(this.composerBlurTimer);
+        this.composerBlurTimer = null;
+      }
+      const targetEl = this.getEventTargetElement(e.target);
+      const inActions = Boolean(targetEl?.closest('.jp-capture-actions'));
+      if (!inActions) {
+        this.composerFilePickerPending = false;
+      }
+      if (!this.composerFocused) {
+        if (inActions) return;
+        this.composerFocused = true;
+        this.syncComposerCompactState();
+      }
+    });
+    this.registerDomEvent(this.inputCardEl, 'focusout', () => {
+      this.scheduleComposerBlurCheck();
+    });
+    const doc = this.inputCardEl?.ownerDocument;
+    if (doc && typeof doc.addEventListener === 'function') {
+      this.registerDomEvent(doc, 'pointerdown', (e: PointerEvent) => {
+        if (!this.composerFocused || this.activePlusMenu !== null) return;
+        const targetEl = this.getEventTargetElement(e.target);
+        if (targetEl && this.inputCardEl.contains(targetEl)) return;
+        if (this.composerFilePickerPending) {
+          this.composerFilePickerPending = false;
+          this.scheduleComposerBlurCheck();
+        }
+      });
+    }
   }
 
   private syncComposerCompactState(): void {
@@ -4381,6 +4503,7 @@ export class JournalCaptureView extends ItemView {
       this.pendingCaptureOverride !== null ||
       this.pendingFollowUp !== null ||
       this.editingEntry !== null ||
+      this.geoBtnEl?.hasClass('is-loading') === true ||
       this.recordingBusy ||
       this.isSubmitting ||
       this.zenMode;
@@ -8853,7 +8976,7 @@ export class JournalCaptureView extends ItemView {
         this.renderMetadataHintPill();
         this.renderEditingPill();
         this.autoResizeTextarea();
-        this.focusZenComposer();
+        this.collapseComposerAfterSubmit();
         notice(t('notice.memoUpdated'));
         return;
       }
@@ -8975,7 +9098,7 @@ export class JournalCaptureView extends ItemView {
       // Scrolling + brief highlight of the new row happens inside
       // renderDayContent as it renders the entry matching `pendingHighlight`.
       // A toast confirms the write for both today's and backdated entries.
-      this.focusZenComposer();
+      this.collapseComposerAfterSubmit();
       if (writtenDay.isSame(createMoment(), 'day')) {
         notice(t('notice.recorded'));
       } else {

@@ -57,6 +57,7 @@ class Element {
   }
   addClass(...names) { names.forEach(name => this.classes.add(name)); }
   removeClass(...names) { names.forEach(name => this.classes.delete(name)); }
+  hasClass(name) { return this.classes.has(name); }
   toggleClass(name, enabled) { if (enabled) this.classes.add(name); else this.classes.delete(name); }
   setCssStyles(styles) { this.styles = { ...this.styles, ...styles }; }
   setText(value) { this.textContent = value; }
@@ -83,9 +84,23 @@ class Element {
   click() { return Promise.all((this.listeners.click || []).map(fn => fn({ stopPropagation() {}, preventDefault() {} }))); }
   matches(selector) {
     return selector.split(',').some(part => {
-      const cls = part.trim().match(/^\.([\w-]+)$/)?.[1];
-      return cls ? this.classes.has(cls) : false;
+      const token = part.trim();
+      if (!token) return false;
+      const cls = token.match(/^\.([\w-]+)$/)?.[1];
+      if (cls) return this.classes.has(cls);
+      const attrMatch = token.match(/^\[([\w-]+)="([^"]+)"\]$/);
+      if (attrMatch) return this.attrs[attrMatch[1]] === attrMatch[2];
+      if (/^[a-zA-Z][\w-]*$/.test(token)) return this.tagName.toLowerCase() === token.toLowerCase();
+      return false;
     });
+  }
+  closest(selector) {
+    let curr = this;
+    while (curr) {
+      if (typeof curr.matches === 'function' && curr.matches(selector)) return curr;
+      curr = curr.parentElement;
+    }
+    return null;
   }
   key(key) {
     const event = { key, prevented: false, preventDefault() { this.prevented = true; } };
@@ -94,6 +109,10 @@ class Element {
   }
   contains(element) { return this === element || this.children.some(child => child.contains(element)); }
   focus() { focused = this; this.ownerDocument.activeElement = this; }
+  blur() {
+    if (focused === this) focused = null;
+    if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null;
+  }
   setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
   getBoundingClientRect() { return { left: 0, bottom: 30 }; }
   querySelectorAll(selector) {
@@ -148,6 +167,7 @@ class Menu {
       setTitle(title) { this.title = title; return this; },
       setIcon(icon) { this.icon = icon; return this; },
       setChecked(checked) { this.checked = checked; return this; },
+      setDisabled(disabled) { this.disabled = disabled; return this; },
       onClick(callback) { this.callback = callback; return this; },
     };
     fn(item); this.items.push(item); return this;
@@ -3561,6 +3581,375 @@ test('openEntryMenu includes share card item after follow up, and ShareCardModal
   } finally {
     runtimeWindow.localStorage = prevLocalStorage;
     previewCanvas = prevCanvas;
+  }
+});
+
+test('compact composer plus menu, SVG icon clicks, and hidden file inputs avoid stealing focus', async () => {
+  const { view, root } = composer({ language: 'zh' });
+  view.registerDomEvent = (el, type, fn) => el.addEventListener(type, fn);
+  let focusCalls = 0;
+  view.focusComposer = () => {
+    focusCalls++;
+    view.composerFocused = true;
+    view.syncComposerCompactState();
+  };
+  view.setupComposerCompactListeners();
+  view.syncComposerCompactState();
+
+  // Initial empty & unfocused state is compact
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+  // Hidden file inputs live under capturePaneEl (root), not inside inputCardEl
+  const cardInputs = view.inputCardEl.querySelectorAll('.jp-capture-image-input');
+  const rootInputs = root.querySelectorAll('.jp-capture-image-input');
+  assert.equal(cardInputs.length, 0);
+  assert.equal(rootInputs.length, 2);
+  const imageInput = rootInputs.find(el => el.getAttribute('accept') === 'image/*');
+  const genericInput = rootInputs.find(el => el.getAttribute('accept') === undefined);
+  assert.ok(imageInput && genericInput);
+  assert.equal(view.inputCardEl.contains(imageInput), false);
+  assert.equal(view.inputCardEl.contains(genericInput), false);
+
+  const bubbleEvent = (target, type) => {
+    const event = {
+      type,
+      target,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+    };
+    let curr = target;
+    while (curr) {
+      curr.dispatchEvent(event);
+      if (event.stopped) break;
+      curr = curr.parentElement;
+    }
+    return event;
+  };
+
+  // Clicking the "+" button itself or an <svg>/<path> child inside it opens Menu without focusing composer
+  const plusBtn = view.inputCardEl.querySelector('.jp-capture-plus-btn');
+  assert.ok(plusBtn);
+  const svgEl = plusBtn.createEl('svg');
+  const pathEl = svgEl.createEl('path');
+
+  Menu.latest = undefined;
+  bubbleEvent(plusBtn, 'click');
+  assert.ok(Menu.latest);
+  assert.equal(focusCalls, 0);
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+  Menu.latest = undefined;
+  bubbleEvent(pathEl, 'click');
+  assert.ok(Menu.latest);
+  assert.equal(focusCalls, 0);
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+  // Also guard a non-Element target (e.g. Text node) whose parentElement is plusBtn
+  const textNodeTarget = { parentElement: plusBtn, dispatchEvent() {} };
+  bubbleEvent(textNodeTarget, 'click');
+  assert.equal(focusCalls, 0);
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+  // Picking "上传图片" and "上传文件" triggers the corresponding hidden input without focusing composer
+  let imageClicks = 0;
+  let genericClicks = 0;
+  imageInput.addEventListener('click', () => { imageClicks++; });
+  genericInput.addEventListener('click', () => { genericClicks++; });
+  imageInput.click = () => { bubbleEvent(imageInput, 'click'); };
+  genericInput.click = () => { bubbleEvent(genericInput, 'click'); };
+
+  Menu.latest = undefined;
+  bubbleEvent(plusBtn, 'click');
+  await Menu.latest.choose(t('capture.uploadImage'));
+  assert.equal(imageClicks, 1);
+  assert.equal(genericClicks, 0);
+  assert.equal(focusCalls, 0);
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+  Menu.latest = undefined;
+  bubbleEvent(plusBtn, 'click');
+  await Menu.latest.choose(t('capture.uploadFile'));
+  assert.equal(imageClicks, 1);
+  assert.equal(genericClicks, 1);
+  assert.equal(focusCalls, 0);
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+  // focusin inside .jp-capture-actions does not expand compact card
+  bubbleEvent(plusBtn, 'focusin');
+  assert.equal(view.composerFocused, false);
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+  // Clicking input wrapper expands via focusComposer
+  const wrapper = view.inputCardEl.querySelector('.jp-capture-input-wrapper');
+  assert.ok(wrapper);
+  bubbleEvent(wrapper, 'click');
+  assert.equal(focusCalls, 1);
+  assert.equal(view.composerFocused, true);
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+
+  // Reset to compact; focusin on textarea expands
+  view.composerFocused = false;
+  view.syncComposerCompactState();
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+  bubbleEvent(view.textareaEl, 'focusin');
+  assert.equal(view.composerFocused, true);
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+
+  // Reset to compact; adding a pending image auto-expands even while unfocused
+  view.composerFocused = false;
+  view.syncComposerCompactState();
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+  view.addPendingImage(new TFile('Attachments/a.webp'));
+  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+});
+
+test('expanded empty composer stays expanded when using plus menu and file picker, then collapses cleanly', async () => {
+  const prevSetTimeout = runtimeWindow.setTimeout;
+  const prevClearTimeout = runtimeWindow.clearTimeout;
+  const prevAddEvent = ownerDocument.addEventListener;
+  const prevRemoveEvent = ownerDocument.removeEventListener;
+  const prevActiveElement = ownerDocument.activeElement;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const docListeners = new Map();
+  runtimeWindow.setTimeout = (fn, delay = 0) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, delay });
+    return id;
+  };
+  runtimeWindow.clearTimeout = id => { timers.delete(id); };
+  ownerDocument.addEventListener = (type, fn) => {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push(fn);
+  };
+  ownerDocument.removeEventListener = (type, fn) => {
+    const list = docListeners.get(type);
+    if (!list) return;
+    const idx = list.indexOf(fn);
+    if (idx !== -1) list.splice(idx, 1);
+  };
+  const flushTimers = (maxDelay = Infinity) => {
+    while (true) {
+      const due = Array.from(timers.entries()).filter(([, item]) => item.delay <= maxDelay);
+      if (due.length === 0) break;
+      const [id, item] = due[0];
+      timers.delete(id);
+      item.fn();
+    }
+  };
+  const fireDocEvent = (type, target) => {
+    const event = {
+      type,
+      target,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+    };
+    for (const fn of (docListeners.get(type) || [])) {
+      fn(event);
+      if (event.stopped) break;
+    }
+    return event;
+  };
+  const bubbleEvent = (target, type) => {
+    const event = {
+      type,
+      target,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+    };
+    let curr = target;
+    while (curr) {
+      curr.dispatchEvent(event);
+      if (event.stopped) break;
+      curr = curr.parentElement;
+    }
+    return event;
+  };
+
+  try {
+    const { view, root } = composer({ language: 'zh' });
+    view.registerDomEvent = (el, type, fn) => el.addEventListener(type, fn);
+    let focusCalls = 0;
+    view.focusComposer = () => {
+      focusCalls++;
+      view.composerFocused = true;
+      ownerDocument.activeElement = view.textareaEl;
+      view.syncComposerCompactState();
+    };
+    view.setupComposerCompactListeners();
+    view.syncComposerCompactState();
+
+    const plusBtn = view.inputCardEl.querySelector('.jp-capture-plus-btn');
+    const imageInput = root.querySelectorAll('.jp-capture-image-input').find(el => el.getAttribute('accept') === 'image/*');
+    assert.ok(plusBtn && imageInput);
+    let imageClicks = 0;
+    imageInput.click = () => { imageClicks++; bubbleEvent(imageInput, 'click'); };
+
+    // Expand empty composer by focusing textarea
+    view.focusComposer();
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+    const initialFocusCalls = focusCalls;
+
+    // 1. Desktop mousedown on plusBtn calls preventDefault() so textarea keeps focus
+    const downEvent = bubbleEvent(plusBtn, 'mousedown');
+    assert.equal(downEvent.defaultPrevented, true);
+
+    // 2. Mobile timing: pointerdown -> activeElement becomes null -> focusout -> 0ms timer
+    const ptrEvent = bubbleEvent(plusBtn, 'pointerdown');
+    assert.equal(ptrEvent.defaultPrevented, false);
+    ownerDocument.activeElement = null;
+    bubbleEvent(view.textareaEl, 'focusout');
+    flushTimers(0);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+
+    // Open plus menu and let 400ms pointer guard fire; activePlusMenu keeps composer expanded
+    Menu.latest = undefined;
+    bubbleEvent(plusBtn, 'click');
+    assert.ok(Menu.latest);
+    flushTimers(400);
+    bubbleEvent(view.textareaEl, 'focusout');
+    flushTimers(0);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+
+    // 3. Picking "上传图片" keeps expanded while picker is open; outside pointerdown collapses after cancel
+    await Menu.latest.choose(t('capture.uploadImage'));
+    assert.equal(imageClicks, 1);
+    flushTimers(0);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+
+    const outsideEl = root.createDiv();
+    fireDocEvent('pointerdown', outsideEl);
+    flushTimers(0);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+    // 4. Closing plus menu without picking: collapses when activeElement is outside
+    view.focusComposer();
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+    Menu.latest = undefined;
+    bubbleEvent(plusBtn, 'click');
+    ownerDocument.activeElement = null;
+    Menu.latest.hideCallback();
+    flushTimers(0);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+    // Closing plus menu while activeElement remains in textarea keeps composer expanded
+    view.focusComposer();
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+    Menu.latest = undefined;
+    bubbleEvent(plusBtn, 'click');
+    ownerDocument.activeElement = view.textareaEl;
+    Menu.latest.hideCallback();
+    flushTimers(0);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+
+    // 5. Collapsed state still opens menu and triggers fileInput without focusing or expanding
+    ownerDocument.activeElement = null;
+    view.composerFocused = false;
+    view.syncComposerCompactState();
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+    const focusBeforeCollapsed = focusCalls;
+    assert.ok(focusBeforeCollapsed >= initialFocusCalls);
+    Menu.latest = undefined;
+    bubbleEvent(plusBtn, 'click');
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+    await Menu.latest.choose(t('capture.uploadImage'));
+    assert.equal(imageClicks, 2);
+    assert.equal(focusCalls, focusBeforeCollapsed);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+
+    // 6. geoBtnEl loading state keeps composer expanded while unfocused & empty
+    const geoBtn = new Element('button');
+    view.geoBtnEl = geoBtn;
+    geoBtn.addClass('is-loading');
+    view.syncComposerCompactState();
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+    geoBtn.removeClass('is-loading');
+    view.syncComposerCompactState();
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+  } finally {
+    runtimeWindow.setTimeout = prevSetTimeout;
+    runtimeWindow.clearTimeout = prevClearTimeout;
+    ownerDocument.addEventListener = prevAddEvent;
+    ownerDocument.removeEventListener = prevRemoveEvent;
+    ownerDocument.activeElement = prevActiveElement;
+  }
+});
+
+test('normal mode submit and edit save collapse composer and blur input without disturbing outside focus', async () => {
+  const prevActiveElement = ownerDocument.activeElement;
+  try {
+    // 1. New memo submit collapses composer and blurs textarea
+    {
+      const { view } = composer();
+      readyToWrite(view);
+      view.textareaEl.focus();
+      view.composerFocused = true;
+      view.syncComposerCompactState();
+      assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+      view.plugin.writeJournalEntry = async () => true;
+      await view.handleSubmit();
+      assert.equal(view.textareaEl.value, '');
+      assert.equal(focused, null);
+      assert.equal(ownerDocument.activeElement, null);
+      assert.equal(view.composerFocused, false);
+      assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+    }
+
+    // 2. Edit save collapses composer and blurs textarea
+    {
+      const { view } = composer();
+      readyToWrite(view);
+      view.editingEntry = { day: {}, entry: { text: 'Old' } };
+      view.updateEditedEntry = async () => true;
+      view.textareaEl.focus();
+      view.composerFocused = true;
+      view.syncComposerCompactState();
+      assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+      await view.handleSubmit();
+      assert.equal(view.textareaEl.value, '');
+      assert.equal(focused, null);
+      assert.equal(ownerDocument.activeElement, null);
+      assert.equal(view.composerFocused, false);
+      assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+    }
+
+    // 3. Failed submit keeps draft, focus, and expanded card
+    {
+      const { view } = composer();
+      readyToWrite(view);
+      view.textareaEl.focus();
+      view.composerFocused = true;
+      view.syncComposerCompactState();
+      view.plugin.writeJournalEntry = async () => false;
+      await view.handleSubmit();
+      assert.equal(view.textareaEl.value, 'A memo');
+      assert.equal(focused, view.textareaEl);
+      assert.equal(ownerDocument.activeElement, view.textareaEl);
+      assert.equal(view.composerFocused, true);
+      assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
+    }
+
+    // 4. Focus already moved outside while write was pending: composer collapses without blurring outside element
+    {
+      const { view } = composer();
+      readyToWrite(view);
+      const outside = new Element();
+      outside.focus();
+      view.composerFocused = true;
+      view.syncComposerCompactState();
+      view.plugin.writeJournalEntry = async () => true;
+      await view.handleSubmit();
+      assert.equal(view.textareaEl.value, '');
+      assert.equal(focused, outside);
+      assert.equal(ownerDocument.activeElement, outside);
+      assert.equal(view.composerFocused, false);
+      assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
+    }
+  } finally {
+    ownerDocument.activeElement = prevActiveElement;
   }
 });
 
