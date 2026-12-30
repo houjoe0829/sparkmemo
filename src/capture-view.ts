@@ -5301,8 +5301,9 @@ export class JournalCaptureView extends ItemView {
 
   private openOnThisDayFromCapture(): void {
     // Drop focus before switching so mobile does not keep or open the soft keyboard.
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
+    const active = this.containerEl?.ownerDocument?.activeElement ?? document.activeElement;
+    if (active && active.instanceOf(HTMLElement)) {
+      active.blur();
     }
     this.searchQuery = '';
     if (this.searchInputEl) {
