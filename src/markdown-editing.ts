@@ -184,7 +184,7 @@ export function markdownEditing(): Extension {
     if (isPosInFencedCode(docText, startSel.from)) return tr;
 
     let changeCount = 0;
-    let wrapChar: string | null = null;
+    const wrapState: { char: string | null } = { char: null };
     tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
       changeCount += 1;
       const insertedText = inserted.toString();
@@ -195,9 +195,10 @@ export function markdownEditing(): Extension {
         && insertedText.length === 1
         && WRAP_CHARS.has(insertedText)
       ) {
-        wrapChar = insertedText;
+        wrapState.char = insertedText;
       }
     });
+    const wrapChar = wrapState.char;
     if (changeCount !== 1 || !wrapChar) return tr;
 
     const selected = docText.slice(startSel.from, startSel.to);

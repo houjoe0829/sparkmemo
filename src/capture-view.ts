@@ -2788,7 +2788,7 @@ export class JournalCaptureView extends ItemView {
   }
 
   private clearProcessingImages(): void {
-    for (const item of this.processingImages) {
+    for (const item of this.processingImages ?? []) {
       this.revokeImagePreviewUrl(item.previewUrl);
     }
     this.processingImages = [];
@@ -8894,7 +8894,8 @@ export class JournalCaptureView extends ItemView {
     const currentYear = createMoment().year();
     const highlight = this.pendingThreadHighlight;
     let highlightTargetRow: HTMLElement | null = null;
-    items.forEach((item, idx) => {
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
       const itemDate = createMoment(item.dateKey).startOf('day');
       const itemDay: DaySection = {
         date: itemDate,
@@ -8939,7 +8940,7 @@ export class JournalCaptureView extends ItemView {
       });
 
       this.registerEntryMenu(itemDay, item.entry, row, head, bubble);
-    });
+    }
 
     this.pendingFollowUp = followUpMeta;
     this.renderFollowUpPill?.();
