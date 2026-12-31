@@ -1867,12 +1867,13 @@ export class JournalCaptureView extends ItemView {
       if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
     }, true);
 
-    // Hidden file input for image upload (attached to capture pane so click() never bubbles into inputCardEl)
+    // Hidden file input for image and generic-file upload (attached to capture pane so click() never
+    // bubbles into inputCardEl). Accepts any type; images route to the image pipeline (with EXIF/compression)
+    // and non-image files route to the generic file pipeline.
     const fileInput = root.createEl('input', {
       cls: 'jp-capture-image-input',
       attr: {
         type: 'file',
-        accept: 'image/*',
         multiple: 'true',
       },
     });
@@ -1884,39 +1885,13 @@ export class JournalCaptureView extends ItemView {
       this.composerFilePickerPending = false;
       const files = fileInput.files;
       if (!files || files.length === 0) return;
-      const images = Array.from(files).filter(f => f.type.startsWith('image/'));
-      fileInput.value = '';
-      if (images.length === 0) return;
-      await this.addImageFiles(images);
-    }));
-
-    // Hidden file input for generic-file upload (attached to capture pane so click() never bubbles into inputCardEl).
-    // Accepts any type; images picked through here still get routed to the image pipeline (with
-    // compression) so users don't lose that automatically.
-    const genericFileInput = root.createEl('input', {
-      cls: 'jp-capture-image-input',
-      attr: {
-        type: 'file',
-        multiple: 'true',
-      },
-    });
-    genericFileInput.hide();
-    genericFileInput.addEventListener('cancel', () => {
-      this.composerFilePickerPending = false;
-    });
-    genericFileInput.addEventListener('change', () => this.runAttachmentAction(async () => {
-      this.composerFilePickerPending = false;
-      const files = genericFileInput.files;
-      if (!files || files.length === 0) return;
       const arr = Array.from(files);
-      genericFileInput.value = '';
+      fileInput.value = '';
       const images = arr.filter(f => f.type.startsWith('image/'));
       const others = arr.filter(f => !f.type.startsWith('image/'));
       if (images.length > 0) await this.addImageFiles(images);
       if (others.length > 0) await this.addFiles(others);
     }));
-
-    // Hidden file input for image upload
     const recBar = this.inputCardEl.createDiv({ cls: 'jp-recording-bar' });
     recBar.hide();
     const recWaveRow = recBar.createDiv({ cls: 'jp-recording-wave-row' });
@@ -2454,8 +2429,8 @@ export class JournalCaptureView extends ItemView {
     // from the submit button.
     const leftGroup = actions.createDiv({ cls: 'jp-capture-left-group' });
 
-    // Single "+" button — opens a dropdown to choose image upload or
-    // recording, instead of showing both as separate icon buttons.
+    // Single "+" button — opens a dropdown to upload an image/file or record
+    // audio, instead of showing them as separate icon buttons.
     const buttonRow = leftGroup.createDiv({ cls: 'jp-capture-button-row' });
 
     const plusBtn = buttonRow.createEl('button', {
@@ -2567,8 +2542,7 @@ export class JournalCaptureView extends ItemView {
       const imageMaxedOut = this.pendingImages.length >= JournalCaptureView.MAX_PENDING_IMAGES;
       const fileMaxedOut = this.pendingFiles.length >= JournalCaptureView.MAX_PENDING_FILES;
       const audioMaxedOut = this.pendingAudio.length >= JournalCaptureView.MAX_PENDING_AUDIO;
-      const imageDisabled = hasAudio || imageMaxedOut;
-      const fileDisabled = hasAudio || fileMaxedOut;
+      const uploadDisabled = hasAudio || (imageMaxedOut && fileMaxedOut);
       const micDisabled = hasImages || hasFiles || audioMaxedOut;
 
       const menu = new Menu();
@@ -2580,22 +2554,13 @@ export class JournalCaptureView extends ItemView {
         }
       });
       menu.addItem(item => item
-        .setTitle(t('capture.uploadImage'))
-        .setIcon('image')
-        .setDisabled(imageDisabled)
+        .setTitle(t('capture.uploadImageOrFile'))
+        .setIcon('paperclip')
+        .setDisabled(uploadDisabled)
         .onClick(() => {
-          if (imageDisabled) return;
+          if (uploadDisabled) return;
           if (this.composerFocused) this.composerFilePickerPending = true;
           fileInput.click();
-        }));
-      menu.addItem(item => item
-        .setTitle(t('capture.uploadFile'))
-        .setIcon('paperclip')
-        .setDisabled(fileDisabled)
-        .onClick(() => {
-          if (fileDisabled) return;
-          if (this.composerFocused) this.composerFilePickerPending = true;
-          genericFileInput.click();
         }));
       menu.addItem(item => item
         .setTitle(t('capture.recordAudio'))

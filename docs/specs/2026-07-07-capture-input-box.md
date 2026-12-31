@@ -35,10 +35,10 @@
 
 点击弹出 `Menu`（Obsidian 原生菜单），两个选项：
 
-- **上传图片**（图标 `image`）— 打开文件选择器；已有录音待提交时置灰（图片和录音互斥）；已达 `MAX_PENDING_IMAGES = 9` 张时也置灰
-- **录音**（图标 `mic`）— 点击开始/停止录音；已有图片待提交时置灰；已达 `MAX_PENDING_AUDIO = 1` 段时也置灰
+- **上传图片或文件**（图标 `paperclip`）— 打开统一的不限类型多选文件选择器，选中后按类型自动分流：图片走图片通道（EXIF 时间/GPS 检测 → 按设置压缩为 WebP → 存入 vault → `addPendingImage`），非图片文件走通用文件通道（单文件上限 10 MB）；已有录音待提交时置灰（录音与图片/文件互斥），图片和文件两类都已达上限（各 9 个）时也置灰（仅其中一类已满时仍可打开，误选已满类型时由对应通道提示拦截）
+- **录音**（图标 `mic`）— 点击开始/停止录音；已有图片或文件待提交时置灰；已达 `MAX_PENDING_AUDIO = 1` 段时也置灰
 
-图片支持粘贴（`paste` 事件，全局监听但仅在输入框内聚焦时生效）和拖拽（`drop`/`dragover`）两种额外入口，走同一条 `addImageFiles` 逻辑（EXIF 时间/GPS 检测 → 按设置压缩为 WebP → 存入 vault → `addPendingImage`）。
+图片与通用文件还支持粘贴（`paste` 事件，全局监听但仅在输入框内聚焦时生效）和拖拽（`drop`/`dragover`）两种额外入口，按类型分别走 `addImageFiles` 和 `addFiles`。
 
 ### "#" 按钮
 
@@ -144,7 +144,7 @@
 
 ## 涉及的 i18n key
 
-`capture.add`、`capture.addTag`、`capture.addMention`、`capture.addLocation`、`capture.uploadImage`、`capture.recordAudio`、`capture.submit`、`capture.removeImage`、`capture.removeAudio`、`capture.revertToNow`、`capture.editing`、`capture.cancelEdit`、`location.retryGeocode`、`location.remove`、`notice.locating`、`notice.geolocationUnsupported`、`notice.geolocationFailed` 等，均在 `i18n.ts` 的 `dictionaries.en` / `dictionaries.zh` 里成对维护。
+`capture.add`、`capture.addTag`、`capture.addMention`、`capture.addLocation`、`capture.uploadImageOrFile`、`capture.recordAudio`、`capture.submit`、`capture.removeImage`、`capture.removeAudio`、`capture.revertToNow`、`capture.editing`、`capture.cancelEdit`、`location.retryGeocode`、`location.remove`、`notice.locating`、`notice.geolocationUnsupported`、`notice.geolocationFailed` 等，均在 `src/locales/` 下的各语言词典里成对维护。
 
 ## 已知限制
 

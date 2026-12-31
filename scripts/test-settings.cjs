@@ -3623,16 +3623,14 @@ test('compact composer plus menu, SVG icon clicks, and hidden file inputs avoid 
   // Initial empty & unfocused state is compact
   assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
 
-  // Hidden file inputs live under capturePaneEl (root), not inside inputCardEl
+  // Single hidden file input lives under capturePaneEl (root), not inside inputCardEl
   const cardInputs = view.inputCardEl.querySelectorAll('.jp-capture-image-input');
   const rootInputs = root.querySelectorAll('.jp-capture-image-input');
   assert.equal(cardInputs.length, 0);
-  assert.equal(rootInputs.length, 2);
-  const imageInput = rootInputs.find(el => el.getAttribute('accept') === 'image/*');
-  const genericInput = rootInputs.find(el => el.getAttribute('accept') === undefined);
-  assert.ok(imageInput && genericInput);
-  assert.equal(view.inputCardEl.contains(imageInput), false);
-  assert.equal(view.inputCardEl.contains(genericInput), false);
+  assert.equal(rootInputs.length, 1);
+  const fileInput = rootInputs[0];
+  assert.equal(fileInput.getAttribute('accept'), undefined);
+  assert.equal(view.inputCardEl.contains(fileInput), false);
 
   const bubbleEvent = (target, type) => {
     const event = {
@@ -3675,27 +3673,17 @@ test('compact composer plus menu, SVG icon clicks, and hidden file inputs avoid 
   assert.equal(focusCalls, 0);
   assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
 
-  // Picking "上传图片" and "上传文件" triggers the corresponding hidden input without focusing composer
-  let imageClicks = 0;
-  let genericClicks = 0;
-  imageInput.addEventListener('click', () => { imageClicks++; });
-  genericInput.addEventListener('click', () => { genericClicks++; });
-  imageInput.click = () => { bubbleEvent(imageInput, 'click'); };
-  genericInput.click = () => { bubbleEvent(genericInput, 'click'); };
+  // Merged plus menu shows "上传图片或文件" and "录音" and triggers the single file input without focusing composer
+  let fileClicks = 0;
+  fileInput.addEventListener('click', () => { fileClicks++; });
+  fileInput.click = () => { bubbleEvent(fileInput, 'click'); };
 
   Menu.latest = undefined;
   bubbleEvent(plusBtn, 'click');
-  await Menu.latest.choose(t('capture.uploadImage'));
-  assert.equal(imageClicks, 1);
-  assert.equal(genericClicks, 0);
-  assert.equal(focusCalls, 0);
-  assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
-
-  Menu.latest = undefined;
-  bubbleEvent(plusBtn, 'click');
-  await Menu.latest.choose(t('capture.uploadFile'));
-  assert.equal(imageClicks, 1);
-  assert.equal(genericClicks, 1);
+  assert.deepEqual(Menu.latest.items.map(item => item.title), [t('capture.uploadImageOrFile'), t('capture.recordAudio')]);
+  assert.deepEqual(Menu.latest.items.map(item => item.icon), ['paperclip', 'mic']);
+  await Menu.latest.choose(t('capture.uploadImageOrFile'));
+  assert.equal(fileClicks, 1);
   assert.equal(focusCalls, 0);
   assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
 
@@ -3807,10 +3795,10 @@ test('expanded empty composer stays expanded when using plus menu and file picke
     view.syncComposerCompactState();
 
     const plusBtn = view.inputCardEl.querySelector('.jp-capture-plus-btn');
-    const imageInput = root.querySelectorAll('.jp-capture-image-input').find(el => el.getAttribute('accept') === 'image/*');
-    assert.ok(plusBtn && imageInput);
-    let imageClicks = 0;
-    imageInput.click = () => { imageClicks++; bubbleEvent(imageInput, 'click'); };
+    const fileInput = root.querySelectorAll('.jp-capture-image-input')[0];
+    assert.ok(plusBtn && fileInput);
+    let fileClicks = 0;
+    fileInput.click = () => { fileClicks++; bubbleEvent(fileInput, 'click'); };
 
     // Expand empty composer by focusing textarea
     view.focusComposer();
@@ -3838,9 +3826,9 @@ test('expanded empty composer stays expanded when using plus menu and file picke
     flushTimers(0);
     assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
 
-    // 3. Picking "上传图片" keeps expanded while picker is open; outside pointerdown collapses after cancel
-    await Menu.latest.choose(t('capture.uploadImage'));
-    assert.equal(imageClicks, 1);
+    // 3. Picking "上传图片或文件" keeps expanded while picker is open; outside pointerdown collapses after cancel
+    await Menu.latest.choose(t('capture.uploadImageOrFile'));
+    assert.equal(fileClicks, 1);
     flushTimers(0);
     assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), false);
 
@@ -3879,8 +3867,8 @@ test('expanded empty composer stays expanded when using plus menu and file picke
     Menu.latest = undefined;
     bubbleEvent(plusBtn, 'click');
     assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
-    await Menu.latest.choose(t('capture.uploadImage'));
-    assert.equal(imageClicks, 2);
+    await Menu.latest.choose(t('capture.uploadImageOrFile'));
+    assert.equal(fileClicks, 2);
     assert.equal(focusCalls, focusBeforeCollapsed);
     assert.equal(view.inputCardEl.hasClass('jp-capture-card--compact'), true);
 
@@ -3900,6 +3888,70 @@ test('expanded empty composer stays expanded when using plus menu and file picke
     ownerDocument.removeEventListener = prevRemoveEvent;
     ownerDocument.activeElement = prevActiveElement;
   }
+});
+
+test('merged upload menu disabled boundaries and mixed file routing', async () => {
+  const { view, root } = composer({ language: 'zh' });
+  const plusBtn = view.inputCardEl.querySelector('.jp-capture-plus-btn');
+  const fileInput = root.querySelectorAll('.jp-capture-image-input')[0];
+  assert.ok(plusBtn && fileInput);
+
+  const openMenu = () => {
+    Menu.latest = undefined;
+    plusBtn.dispatchEvent({ type: 'click', target: plusBtn, preventDefault() {}, stopPropagation() {} });
+    assert.ok(Menu.latest);
+    return Menu.latest.items;
+  };
+
+  // Pending audio disables upload
+  view.pendingAudio = [{ file: new TFile('Attachments/a.m4a'), duration: '00:05' }];
+  let items = openMenu();
+  assert.equal(items[0].title, t('capture.uploadImageOrFile'));
+  assert.equal(items[0].disabled, true);
+  assert.equal(items[1].disabled, true);
+  view.pendingAudio = [];
+
+  // Only images maxed out (9) -> upload stays enabled so files can still be added
+  view.pendingImages = Array.from({ length: 9 }, (_, i) => new TFile(`Attachments/img-${i}.webp`));
+  view.pendingFiles = [];
+  items = openMenu();
+  assert.equal(items[0].disabled, false);
+  assert.equal(items[1].disabled, true);
+
+  // Only files maxed out (9) -> upload stays enabled so images can still be added
+  view.pendingImages = [];
+  view.pendingFiles = Array.from({ length: 9 }, (_, i) => new TFile(`Attachments/doc-${i}.pdf`));
+  items = openMenu();
+  assert.equal(items[0].disabled, false);
+  assert.equal(items[1].disabled, true);
+
+  // Both images and files maxed out (9 each) -> upload is disabled
+  view.pendingImages = Array.from({ length: 9 }, (_, i) => new TFile(`Attachments/img-${i}.webp`));
+  view.pendingFiles = Array.from({ length: 9 }, (_, i) => new TFile(`Attachments/doc-${i}.pdf`));
+  items = openMenu();
+  assert.equal(items[0].disabled, true);
+  assert.equal(items[1].disabled, true);
+  view.pendingImages = [];
+  view.pendingFiles = [];
+
+  // Mixed selection routes images to addImageFiles and non-images to addFiles, clears value and pending flag
+  const routedImages = [];
+  const routedFiles = [];
+  let resolveDone;
+  const done = new Promise(resolve => { resolveDone = resolve; });
+  view.addImageFiles = async files => { routedImages.push(...files); };
+  view.addFiles = async files => { routedFiles.push(...files); resolveDone(); };
+  const pngFile = { name: 'photo.png', type: 'image/png' };
+  const pdfFile = { name: 'report.pdf', type: 'application/pdf' };
+  view.composerFilePickerPending = true;
+  fileInput.value = 'C:\\fakepath\\photo.png';
+  fileInput.files = [pngFile, pdfFile];
+  fileInput.dispatchEvent({ type: 'change', target: fileInput });
+  await done;
+  assert.equal(view.composerFilePickerPending, false);
+  assert.equal(fileInput.value, '');
+  assert.deepEqual(routedImages, [pngFile]);
+  assert.deepEqual(routedFiles, [pdfFile]);
 });
 
 test('normal mode submit and edit save collapse composer and blur input without disturbing outside focus', async () => {
