@@ -14,7 +14,7 @@
  * today's file, creating the file or heading if needed.
  */
 
-import { bindMobileMenu } from './mobile-context-menu';
+import { bindMobileMenu, guardMobileMenu } from './mobile-context-menu';
 import { createMoment } from './moment';
 import type { Moment } from 'moment';
 import { createPcmCapture, type PcmCapture } from './pcm-capture';
@@ -10852,7 +10852,15 @@ class ImagePreviewModal extends Modal {
   private pinchStartDist = 0;
   private items: ImagePreviewItem[];
   private index: number;
+  private longPressTimer: number | null = null;
+  private longPressStartX = 0;
+  private longPressStartY = 0;
+  private longPressFired = false;
+  private suppressNextClick = false;
+  private menuOpen = false;
+  private dismissMobileMenu: (() => void) | null = null;
   private keyHandler = (ev: KeyboardEvent) => this.onKeyDown(ev);
+  private blurHandler = () => this.cancelLongPress();
 
   constructor(
     app: import('obsidian').App,
@@ -10888,6 +10896,7 @@ class ImagePreviewModal extends Modal {
     }
 
     activeDocument.addEventListener('keydown', this.keyHandler);
+    window.addEventListener('blur', this.blurHandler);
 
     // Click on the backdrop (anywhere outside the image itself) closes.
     this.contentEl.addEventListener('click', (ev) => {
@@ -10909,6 +10918,10 @@ class ImagePreviewModal extends Modal {
 
     // Drag to pan when zoomed; pinch to zoom with two fingers; swipe left/right when not zoomed.
     img.addEventListener('pointerdown', (ev: PointerEvent) => {
+      if (this.menuOpen) return;
+      this.cancelLongPress();
+      this.longPressFired = false;
+      this.suppressNextClick = false;
       this.activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       if (this.activePointers.size === 2) {
         const pts = [...this.activePointers.values()];
@@ -10922,6 +10935,28 @@ class ImagePreviewModal extends Modal {
       }
       if (this.activePointers.size > 2) return;
       this.moved = false;
+      if (Platform.isMobile && ev.pointerType !== 'mouse') {
+        this.longPressStartX = ev.clientX;
+        this.longPressStartY = ev.clientY;
+        this.longPressTimer = window.setTimeout(() => {
+          this.longPressTimer = null;
+          if (
+            this.activePointers.size !== 1 ||
+            this.pinching ||
+            this.moved ||
+            this.menuOpen ||
+            !this.img.isConnected
+          ) {
+            return;
+          }
+          this.longPressFired = true;
+          this.suppressNextClick = true;
+          this.moved = true;
+          this.dragging = false;
+          this.swiping = false;
+          this.openPreviewMenu(this.longPressStartX, this.longPressStartY);
+        }, 500);
+      }
       if (this.scale > 1) {
         this.dragging = true;
         this.dragStartX = ev.clientX;
@@ -10939,8 +10974,19 @@ class ImagePreviewModal extends Modal {
       img.setPointerCapture(ev.pointerId);
     });
     img.addEventListener('pointermove', (ev: PointerEvent) => {
+      if (this.longPressFired) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
       if (this.activePointers.has(ev.pointerId)) {
         this.activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      }
+      if (
+        this.longPressTimer !== null &&
+        Math.hypot(ev.clientX - this.longPressStartX, ev.clientY - this.longPressStartY) > 10
+      ) {
+        this.cancelLongPress();
       }
       if (this.pinching && this.activePointers.size >= 2) {
         const pts = [...this.activePointers.values()];
@@ -10978,7 +11024,15 @@ class ImagePreviewModal extends Modal {
       this.applyTransform();
     });
     const endDrag = (ev: PointerEvent) => {
+      this.cancelLongPress();
       this.activePointers.delete(ev.pointerId);
+      if (this.longPressFired) {
+        if (img.hasPointerCapture?.(ev.pointerId)) img.releasePointerCapture(ev.pointerId);
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        if (this.activePointers.size === 0) this.longPressFired = false;
+        return;
+      }
       if (this.pinching) {
         if (img.hasPointerCapture?.(ev.pointerId)) img.releasePointerCapture(ev.pointerId);
         if (this.activePointers.size < 2) {
@@ -11014,7 +11068,14 @@ class ImagePreviewModal extends Modal {
       this.ty = 0;
       this.applyTransform();
     });
-    img.addEventListener('click', () => {
+    img.addEventListener('click', (ev) => {
+      if (this.suppressNextClick) {
+        this.suppressNextClick = false;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
+      if (this.menuOpen) return;
       if (this.moved) {
         this.moved = false;
         return;
@@ -11022,28 +11083,68 @@ class ImagePreviewModal extends Modal {
       if (this.scale === 1) this.close();
     });
 
-    // Right-click on the image → save / copy.
+    // Right-click / long-press on the image → copy / save / share.
     img.addEventListener('contextmenu', (ev: MouseEvent) => {
       ev.preventDefault();
       ev.stopPropagation();
-      const menu = new Menu();
-      menu.addItem(i => i
-        .setTitle(t('preview.saveImage'))
-        .setIcon('download')
-        .onClick(() => void this.saveCurrentImage()));
+      this.cancelLongPress();
+      if (!this.menuOpen) this.openPreviewMenu(ev.clientX, ev.clientY);
+    });
+  }
+
+  private cancelLongPress(): void {
+    if (this.longPressTimer === null) return;
+    window.clearTimeout(this.longPressTimer);
+    this.longPressTimer = null;
+  }
+
+  private openPreviewMenu(x: number, y: number): void {
+    const menu = new Menu();
+    if (Platform.isMobile) {
       menu.addItem(i => i
         .setTitle(t('preview.copyImage'))
         .setIcon('copy')
         .onClick(() => void this.copyCurrentImage()));
-      // Only images that live in the vault can be referenced by a wikilink.
+      menu.addItem(i => i
+        .setTitle(t('shareCard.shareImage'))
+        .setIcon('share')
+        .onClick(() => void this.shareOrSaveCurrentImage()));
       if (this.items[this.index].path) {
         menu.addItem(i => i
           .setTitle(t('preview.copyImageLink'))
           .setIcon('link')
           .onClick(() => void this.copyCurrentImageLink()));
       }
-      menu.showAtMouseEvent(ev);
-    });
+      this.menuOpen = true;
+      this.dismissMobileMenu = guardMobileMenu(
+        menu,
+        this.img,
+        'jp-image-preview-menu-target',
+        () => {
+          this.menuOpen = false;
+          this.dismissMobileMenu = null;
+        },
+      );
+      menu.showAtPosition({ x, y });
+      return;
+    }
+
+    menu.addItem(i => i
+      .setTitle(t('preview.saveImage'))
+      .setIcon('download')
+      .onClick(() => void this.saveCurrentImage()));
+    menu.addItem(i => i
+      .setTitle(t('preview.copyImage'))
+      .setIcon('copy')
+      .onClick(() => void this.copyCurrentImage()));
+    // Only images that live in the vault can be referenced by a wikilink.
+    if (this.items[this.index].path) {
+      menu.addItem(i => i
+        .setTitle(t('preview.copyImageLink'))
+        .setIcon('link')
+        .onClick(() => void this.copyCurrentImageLink()));
+    }
+    menu.showAtPosition({ x, y });
   }
 
   /** Fetch the currently displayed image as a Blob. */
@@ -11083,14 +11184,66 @@ class ImagePreviewModal extends Modal {
   }
 
   /**
+   * Share or save the current image on mobile. Local non-SVG vault files use
+   * Obsidian's native share sheet; everything else uses Web Share (converting
+   * SVG to PNG first) and falls back to browser download.
+   */
+  private async shareOrSaveCurrentImage(): Promise<void> {
+    try {
+      const vaultPath = this.items[this.index].path;
+      if (vaultPath && !/\.svg$/i.test(vaultPath)) {
+        const shareOrOpenFile = (
+          this.app as import('obsidian').App & {
+            shareOrOpenFile?: (path: string) => Promise<void>;
+          }
+        ).shareOrOpenFile;
+        if (typeof shareOrOpenFile === 'function') {
+          await shareOrOpenFile.call(this.app, vaultPath);
+          return;
+        }
+      }
+
+      const blob = await this.currentBlob();
+      const fileName = this.currentFileName();
+      const isSvg = blob.type === 'image/svg+xml' || /\.svg$/i.test(fileName);
+      const outBlob = isSvg ? await this.toPng(blob) : blob;
+      const shareName = isSvg
+        ? fileName.replace(/\.svg$/i, '.png') + (/\.svg$/i.test(fileName) ? '' : '.png')
+        : fileName;
+      const nav = navigator as Navigator & {
+        canShare?: (data: ShareData) => boolean;
+      };
+      if (typeof nav.share === 'function' && typeof File === 'function') {
+        const file = new File([outBlob], shareName, { type: outBlob.type || 'image/png' });
+        if (!nav.canShare || nav.canShare({ files: [file] })) {
+          await nav.share({ files: [file], title: shareName });
+          return;
+        }
+      }
+      await this.saveCurrentImage();
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return;
+      notice(t('shareCard.shareFailed', { error: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+
+  /**
    * Copy the current image to the clipboard. The clipboard only reliably
    * accepts PNG, so anything else (WebP/JPEG) is re-encoded via canvas first.
+   * Pass the pending Promise into ClipboardItem to preserve iOS user activation.
    */
   private async copyCurrentImage(): Promise<void> {
     try {
-      const blob = await this.currentBlob();
-      const png = blob.type === 'image/png' ? blob : await this.toPng(blob);
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      const pngPromise = this.currentBlob().then(blob =>
+        blob.type === 'image/png' ? blob : this.toPng(blob),
+      );
+      let item: ClipboardItem;
+      try {
+        item = new ClipboardItem({ 'image/png': pngPromise });
+      } catch {
+        item = new ClipboardItem({ 'image/png': await pngPromise });
+      }
+      await navigator.clipboard.write([item]);
       notice(t('notice.imageCopied'));
     } catch (e) {
       notice(t('notice.imageCopyFailed', { error: e instanceof Error ? e.message : String(e) }));
@@ -11204,7 +11357,12 @@ class ImagePreviewModal extends Modal {
   }
 
   onClose(): void {
+    this.cancelLongPress();
+    this.dismissMobileMenu?.();
+    this.dismissMobileMenu = null;
+    this.menuOpen = false;
     activeDocument.removeEventListener('keydown', this.keyHandler);
+    window.removeEventListener('blur', this.blurHandler);
     this.contentEl.empty();
   }
 }

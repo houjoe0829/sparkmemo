@@ -2628,16 +2628,56 @@
   align-items: center;
   justify-content: center;
 }
-.jp-image-preview-modal .modal-close-button {
-  color: #fff;
-  background: rgba(0, 0, 0, 0.45);
-  border-radius: 50%;
-  top: max(12px, env(safe-area-inset-top));
-  right: max(12px, env(safe-area-inset-right));
-  z-index: 2;
+.modal-container .modal.jp-image-preview-modal > .modal-close-button,
+.modal-container .modal.jp-image-preview-modal > .modal-header-button {
+  --raised: none;
+  --icon-color: #ffffff;
+  --icon-color-hover: #ffffff;
+  --icon-color-active: #ffffff;
+  --icon-color-focus: #ffffff;
+  color: #ffffff;
+  background: rgba(28, 28, 30, 0.62);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  border-radius: 999px;
+  top: calc(max(var(--safe-area-inset-top, env(safe-area-inset-top, 0px)), 12px) + 8px);
+  right: auto;
+  inset-inline-end: max(16px, var(--safe-area-inset-right, env(safe-area-inset-right, 0px)));
+  padding: 0;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--layer-modal, 50);
 }
-.jp-image-preview-modal .modal-close-button:hover {
-  background: rgba(0, 0, 0, 0.68);
+body.is-mobile .modal-container .modal.jp-image-preview-modal > .modal-close-button,
+body.is-mobile .modal-container .modal.jp-image-preview-modal > .modal-header-button {
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+}
+body.is-mobile .modal-container .modal.jp-image-preview-modal > .modal-close-button svg.svg-icon,
+body.is-mobile .modal-container .modal.jp-image-preview-modal > .modal-header-button svg.svg-icon {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+.modal-container .modal.jp-image-preview-modal > .modal-close-button:hover,
+.modal-container .modal.jp-image-preview-modal > .modal-close-button:active,
+.modal-container .modal.jp-image-preview-modal > .modal-header-button:hover,
+.modal-container .modal.jp-image-preview-modal > .modal-header-button:active {
+  background: rgba(58, 58, 60, 0.78);
+  color: #ffffff;
+}
+body.is-mobile.is-floating-nav.is-ios .modal-container .modal.jp-image-preview-modal > .modal-close-button::after,
+body.is-mobile.is-floating-nav.is-ios .modal-container .modal.jp-image-preview-modal > .modal-header-button::after {
+  display: none;
 }
 .jp-image-preview-modal .modal-content {
   padding: 0;
@@ -2822,6 +2862,11 @@
   touch-action: none;
   user-select: none;
   -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+body.is-mobile .jp-image-preview-img.jp-image-preview-menu-target {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: -2px;
 }
 .jp-image-preview-counter {
   position: absolute;
