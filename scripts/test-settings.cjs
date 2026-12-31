@@ -2672,6 +2672,7 @@ test('follow-up menu, pill cancellation, flattening, submit block ID write, and 
     view.editingEntry = null;
     view.pendingFollowUp = null;
     view.pendingImages = [];
+    view.processingImages = [];
     view.pendingAudio = [];
     view.pendingFiles = [];
     view.pendingCaptureOverride = null;

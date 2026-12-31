@@ -18,10 +18,19 @@ const TAG_GPS_LATITUDE = 0x0002;
 const TAG_GPS_LONGITUDE_REF = 0x0003;
 const TAG_GPS_LONGITUDE = 0x0004;
 
+/** Maximum JPEG prefix size read when extracting EXIF metadata. */
+export const EXIF_HEADER_MAX_BYTES = 262144;
+
 /** Decimal-degree GPS coordinate read from a photo's EXIF GPS IFD. */
 export interface ExifGpsCoordinate {
   latitude: number;
   longitude: number;
+}
+
+/** Combined EXIF capture time and GPS coordinate extracted in a single pass. */
+export interface ExifMetadata {
+  capturedAt: Date | null;
+  gps: ExifGpsCoordinate | null;
 }
 
 interface IfdEntry {
@@ -135,15 +144,24 @@ function parseExifDateTime(raw: string): Date | null {
 }
 
 function readTiffCaptureDate(view: DataView, tiffStart: number): Date | null {
+  return readTiffMetadata(view, tiffStart).capturedAt;
+}
+
+function readTiffGpsLocation(view: DataView, tiffStart: number): ExifGpsCoordinate | null {
+  return readTiffMetadata(view, tiffStart).gps;
+}
+
+function readTiffMetadata(view: DataView, tiffStart: number): ExifMetadata {
   const byteOrder = view.getUint16(tiffStart);
   const little = byteOrder === 0x4949; // "II"
-  if (!little && byteOrder !== 0x4d4d /* "MM" */) return null;
+  if (!little && byteOrder !== 0x4d4d /* "MM" */) return { capturedAt: null, gps: null };
 
   const ifd0Offset = tiffStart + view.getUint32(tiffStart + 4, little);
   const ifd0 = readIfd(view, ifd0Offset, little);
 
   const dateTimeEntry = ifd0.find(e => e.tag === TAG_DATE_TIME);
   const exifPointerEntry = ifd0.find(e => e.tag === TAG_EXIF_IFD_POINTER);
+  const gpsPointerEntry = ifd0.find(e => e.tag === TAG_GPS_IFD_POINTER);
 
   let originalRaw: string | null = null;
   let digitizedRaw: string | null = null;
@@ -162,23 +180,18 @@ function readTiffCaptureDate(view: DataView, tiffStart: number): Date | null {
     originalRaw ??
     digitizedRaw ??
     (dateTimeEntry ? readAscii(view, dateTimeEntry, tiffStart, little) : null);
-  return raw ? parseExifDateTime(raw) : null;
-}
+  const capturedAt = raw ? parseExifDateTime(raw) : null;
 
-function readTiffGpsLocation(view: DataView, tiffStart: number): ExifGpsCoordinate | null {
-  const byteOrder = view.getUint16(tiffStart);
-  const little = byteOrder === 0x4949; // "II"
-  if (!little && byteOrder !== 0x4d4d /* "MM" */) return null;
+  let gps: ExifGpsCoordinate | null = null;
+  if (gpsPointerEntry) {
+    const gpsIfdOffset = readLong(view, gpsPointerEntry, little);
+    if (gpsIfdOffset !== null) {
+      const gpsIfd = readIfd(view, tiffStart + gpsIfdOffset, little);
+      gps = readGpsCoordinate(view, gpsIfd, tiffStart, little);
+    }
+  }
 
-  const ifd0Offset = tiffStart + view.getUint32(tiffStart + 4, little);
-  const ifd0 = readIfd(view, ifd0Offset, little);
-  const gpsPointerEntry = ifd0.find(e => e.tag === TAG_GPS_IFD_POINTER);
-  if (!gpsPointerEntry) return null;
-
-  const gpsIfdOffset = readLong(view, gpsPointerEntry, little);
-  if (gpsIfdOffset === null) return null;
-  const gpsIfd = readIfd(view, tiffStart + gpsIfdOffset, little);
-  return readGpsCoordinate(view, gpsIfd, tiffStart, little);
+  return { capturedAt, gps };
 }
 
 /**
@@ -199,6 +212,7 @@ function withTiffStart<T>(buffer: ArrayBuffer, parse: (view: DataView, tiffStart
       const marker = view.getUint8(offset + 1);
       if (marker === 0xda) break; // start-of-scan — no more metadata segments follow
       const segmentLength = view.getUint16(offset + 2);
+      if (segmentLength < 2) break;
 
       if (marker === 0xe1) {
         const segStart = offset + 4;
@@ -206,7 +220,7 @@ function withTiffStart<T>(buffer: ArrayBuffer, parse: (view: DataView, tiffStart
           segStart + 6 <= view.byteLength &&
           view.getUint32(segStart) === 0x45786966 && // "Exif"
           view.getUint16(segStart + 4) === 0x0000;
-        return isExif ? parse(view, segStart + 6) : null;
+        if (isExif) return parse(view, segStart + 6);
       }
 
       offset += 2 + segmentLength;
@@ -215,6 +229,11 @@ function withTiffStart<T>(buffer: ArrayBuffer, parse: (view: DataView, tiffStart
   } catch {
     return null; // malformed/truncated segment — treat as "no EXIF"
   }
+}
+
+/** Reads both EXIF capture time and GPS coordinate from a JPEG header in one pass. */
+export function readExifMetadata(buffer: ArrayBuffer): ExifMetadata {
+  return withTiffStart(buffer, readTiffMetadata) ?? { capturedAt: null, gps: null };
 }
 
 /** Reads the EXIF capture time from a JPEG's raw bytes. */

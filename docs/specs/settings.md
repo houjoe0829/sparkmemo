@@ -48,8 +48,8 @@
 | `recordingFolder` | string | `""` | 录音保存目录（空 = Obsidian 附件目录） | 下次录音生效 |
 | `imageFolder` | string | `""` | 图片保存目录（空 = Obsidian 附件目录） | 下次插入生效 |
 | `imageTimeCheck` | boolean | `true` | 图片 EXIF 时间/GPS 与当前差异大时弹确认 | 下次插入生效 |
-| `imageCompressionEnabled` | boolean | `true` | 图片压缩为 WebP | 下次插入生效 |
-| `imageCompressionQuality` | number | `0.8` | WebP 质量（0.1–1.0） | 下次插入生效 |
+| `imageCompressionEnabled` | boolean | `true` | 开启原生图片压缩（支持端转 WebP，iOS 转 JPEG） | 下次插入生效 |
+| `imageCompressionQuality` | number | `0.8` | 压缩质量（0.1–1.0） | 下次插入生效 |
 | `imageCompressionMaxSize` | number | `1920` | 长边最大像素（0 = 不限） | 下次插入生效 |
 
 ## 实现要点

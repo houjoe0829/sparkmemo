@@ -100,9 +100,9 @@ import type { MarkdownFormatAction } from './markdown-editing';
 import { isPosInFencedCode } from './markdown-live-preview';
 import { enhanceNoteReferencePills, NOTE_REF_PILL_ICON } from './note-reference-pills';
 import { enhanceTagPills } from './tag-pills';
-import { readExifCaptureDate, readExifGpsLocation } from './exif';
+import { EXIF_HEADER_MAX_BYTES, type ExifGpsCoordinate, readExifMetadata } from './exif';
 import { reverseGeocodeCity } from './geocode';
-import { encodeWebp } from './webp-encoder';
+import { compressImageFile } from './image-compression';
 import { readPreviewImage } from './image-blob';
 import {
   YearStats,
@@ -399,6 +399,10 @@ export class JournalCaptureView extends ItemView {
   private metadataHintPillEl!: HTMLElement;
   /** Images picked but not yet appended to the note text; flushed on submit. */
   private pendingImages: TFile[] = [];
+  /** In-flight images being decoded, compressed or saved to the vault. */
+  private processingImages: Array<{ id: number; name: string; previewUrl: string | null }> = [];
+  private nextProcessingImageId = 1;
+  private composerSessionVersion = 0;
   /** Hard cap on pending images per entry — keeps the preview grid to a single row/2×2 square. */
   private static readonly MAX_PENDING_IMAGES = 9;
   private static readonly MAX_PENDING_AUDIO = 1;
@@ -812,6 +816,8 @@ export class JournalCaptureView extends ItemView {
     }
     this.activePlusMenu = null;
     this.composerFilePickerPending = false;
+    this.composerSessionVersion += 1;
+    this.clearProcessingImages();
     if (this.intersectionObs) {
       this.intersectionObs.disconnect();
       this.intersectionObs = null;
@@ -2537,9 +2543,10 @@ export class JournalCaptureView extends ItemView {
       // files are blocked, and vice versa. Images and files can freely
       // combine with each other. Per-kind caps still apply.
       const hasAudio = this.pendingAudio.length > 0;
-      const hasImages = this.pendingImages.length > 0;
+      const totalImages = this.pendingImages.length + this.processingImages.length;
+      const hasImages = totalImages > 0;
       const hasFiles = this.pendingFiles.length > 0;
-      const imageMaxedOut = this.pendingImages.length >= JournalCaptureView.MAX_PENDING_IMAGES;
+      const imageMaxedOut = totalImages >= JournalCaptureView.MAX_PENDING_IMAGES;
       const fileMaxedOut = this.pendingFiles.length >= JournalCaptureView.MAX_PENDING_FILES;
       const audioMaxedOut = this.pendingAudio.length >= JournalCaptureView.MAX_PENDING_AUDIO;
       const uploadDisabled = hasAudio || (imageMaxedOut && fileMaxedOut);
@@ -2732,6 +2739,38 @@ export class JournalCaptureView extends ItemView {
     return this.app.vault.createBinary(filePath, buffer);
   }
 
+  private createImagePreviewUrl(file: File): string | null {
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    try {
+      return URL.createObjectURL(file);
+    } catch {
+      return null;
+    }
+  }
+
+  private revokeImagePreviewUrl(url: string | null): void {
+    if (!url || typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return;
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore revoke errors from synthetic or expired URLs.
+    }
+  }
+
+  private removeProcessingImage(id: number): void {
+    const idx = this.processingImages.findIndex(item => item.id === id);
+    if (idx === -1) return;
+    const [removed] = this.processingImages.splice(idx, 1);
+    this.revokeImagePreviewUrl(removed.previewUrl);
+  }
+
+  private clearProcessingImages(): void {
+    for (const item of this.processingImages) {
+      this.revokeImagePreviewUrl(item.previewUrl);
+    }
+    this.processingImages = [];
+  }
+
   /** Adds a saved image to the pending-attachments strip (not the text body). */
   private addPendingImage(file: TFile) {
     this.pendingImages.push(file);
@@ -2739,15 +2778,16 @@ export class JournalCaptureView extends ItemView {
     this.refreshSubmitState();
   }
 
-  /** Re-renders the attachment strip from `pendingImages`, `pendingFiles` and `pendingAudio`. */
+  /** Re-renders the attachment strip from `pendingImages`, `processingImages`, `pendingFiles` and `pendingAudio`. */
   private renderAttachmentList() {
     this.attachmentListEl.empty();
     const isEmpty = this.pendingImages.length === 0
+      && this.processingImages.length === 0
       && this.pendingAudio.length === 0
       && this.pendingFiles.length === 0;
     this.attachmentListEl.toggleClass('jp-capture-attachments--empty', isEmpty);
 
-    if (this.pendingImages.length > 0) {
+    if (this.pendingImages.length > 0 || this.processingImages.length > 0) {
       // Plain horizontal row of thumbnails — the grid layout is for the
       // submitted timeline entry, not this pending preview.
       const grid = this.attachmentListEl.createDiv({ cls: 'jp-capture-image-grid' });
@@ -2774,7 +2814,7 @@ export class JournalCaptureView extends ItemView {
           this.pendingImages = this.pendingImages.filter(f => f !== file);
           this.renderAttachmentList();
           this.refreshSubmitState();
-          if (this.pendingImages.length === 0) {
+          if (this.pendingImages.length === 0 && this.processingImages.length === 0) {
             this.pendingCaptureOverride = null;
             this.pendingMetadataHint = null;
             this.lastAppliedMetadata = null;
@@ -2794,6 +2834,25 @@ export class JournalCaptureView extends ItemView {
           }
         }));
       });
+      for (const proc of this.processingImages) {
+        const thumb = grid.createDiv({
+          cls: 'jp-capture-attachment-thumb jp-capture-attachment-thumb--loading',
+          attr: {
+            role: 'status',
+            'aria-label': t('capture.processingImage'),
+          },
+        });
+        const imgWrap = thumb.createDiv({ cls: 'jp-capture-attachment-thumb-img' });
+        if (proc.previewUrl) {
+          const img = imgWrap.createEl('img', { attr: { src: proc.previewUrl, alt: '' } });
+          img.setAttribute('aria-hidden', 'true');
+        }
+        const spinner = thumb.createSpan({
+          cls: 'jp-capture-attachment-spinner',
+          attr: { 'aria-hidden': 'true' },
+        });
+        setIcon(spinner, 'loader-2');
+      }
     }
 
     for (const audio of this.pendingAudio) {
@@ -3276,6 +3335,7 @@ export class JournalCaptureView extends ItemView {
     }
     return this.textareaEl.value.trim().length > 0
       || this.pendingImages.length > 0
+      || this.processingImages.length > 0
       || this.pendingAudio.length > 0
       || this.pendingFiles.length > 0
       || this.pendingLocation !== null;
@@ -3329,6 +3389,8 @@ export class JournalCaptureView extends ItemView {
     this.renderFollowUpPill();
     this.existingEditAttachmentPaths.clear();
     this.editInitialSnapshot = null;
+    this.composerSessionVersion += 1;
+    this.clearProcessingImages();
     // The metadata hint pill is new-entry-only — an edit shouldn't offer to
     // apply a *different* photo batch's leftover time/location.
     this.pendingMetadataHint = null;
@@ -3407,6 +3469,8 @@ export class JournalCaptureView extends ItemView {
     this.editingEntry = null;
     this.existingEditAttachmentPaths.clear();
     this.editInitialSnapshot = null;
+    this.composerSessionVersion += 1;
+    this.clearProcessingImages();
     this.textareaEl.value = '';
     this.capturePlaceholder?.sync();
     this.pendingImages = [];
@@ -3555,7 +3619,7 @@ export class JournalCaptureView extends ItemView {
       notice(t('notice.audioAddedNoImage'));
       return;
     }
-    const room = JournalCaptureView.MAX_PENDING_IMAGES - this.pendingImages.length;
+    const room = JournalCaptureView.MAX_PENDING_IMAGES - this.pendingImages.length - this.processingImages.length;
     if (room <= 0) {
       notice(t('notice.maxImages', { max: String(JournalCaptureView.MAX_PENDING_IMAGES) }));
       return;
@@ -3565,18 +3629,60 @@ export class JournalCaptureView extends ItemView {
       notice(t('notice.maxImagesIgnored', { max: String(JournalCaptureView.MAX_PENDING_IMAGES), ignored: String(files.length - accepted.length) }));
     }
 
+    const batchVersion = this.composerSessionVersion;
+    const batch = accepted.map(file => {
+      const placeholder = {
+        id: this.nextProcessingImageId++,
+        name: file.name,
+        previewUrl: this.createImagePreviewUrl(file),
+      };
+      this.processingImages.push(placeholder);
+      return { file, placeholder };
+    });
+    this.renderAttachmentList();
+    this.refreshSubmitState();
+
+    // Yield once so the browser paints loading placeholders before decoding starts.
+    await new Promise<void>(resolve => {
+      window.setTimeout(resolve, 0);
+    });
+
+    let savedCount = 0;
     try {
-      for (const file of accepted) {
+      for (const { file, placeholder } of batch) {
+        if (this.composerSessionVersion !== batchVersion) break;
         const blob = await this.maybeCompressImage(file);
+        if (this.composerSessionVersion !== batchVersion) break;
         const saved = await this.saveImageToVault(blob);
+        if (this.composerSessionVersion !== batchVersion) {
+          try {
+            await this.app.fileManager.trashFile(saved);
+          } catch {
+            // Ignore cleanup failure for discarded uploads.
+          }
+          break;
+        }
+        this.removeProcessingImage(placeholder.id);
         this.addPendingImage(saved);
+        savedCount += 1;
       }
+    } catch (err) {
+      notice(t('notice.imageSaveFailed', { error: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      for (const { placeholder } of batch) {
+        this.removeProcessingImage(placeholder.id);
+      }
+      if (this.attachmentListEl) {
+        this.renderAttachmentList();
+        this.refreshSubmitState();
+      }
+    }
+
+    if (savedCount > 0 && this.composerSessionVersion === batchVersion) {
       // Capture-time/location check reads the *original* files —
       // compression can strip EXIF, but the original still carries it in
       // memory here.
       await this.maybeCheckImageMetadata(accepted);
-    } catch (err) {
-      notice(t('notice.imageSaveFailed', { error: err instanceof Error ? err.message : String(err) }));
     }
   }
 
@@ -3589,53 +3695,19 @@ export class JournalCaptureView extends ItemView {
    */
   private async maybeCompressImage(file: File): Promise<Blob> {
     const settings = this.plugin.settings;
-    if (!settings.imageCompressionEnabled) return file;
-    if (file.type === 'image/gif') return file;
-
-    try {
-      const bitmap = await createImageBitmap(file);
-      let { width, height } = bitmap;
-      const maxSize = settings.imageCompressionMaxSize;
-      if (maxSize > 0 && (width > maxSize || height > maxSize)) {
-        const scale = maxSize / Math.max(width, height);
-        width = Math.max(1, Math.round(width * scale));
-        height = Math.max(1, Math.round(height * scale));
-      }
-
-      const canvas = createEl('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return file;
-      ctx.drawImage(bitmap, 0, 0, width, height);
-      bitmap.close();
-
-      // Everything (including PNG) re-encodes to lossy WebP via a bundled
-      // WASM encoder (see webp-encoder.ts) rather than the browser's own
-      // `canvas.toBlob('image/webp', ...)` — Safari/iOS can *decode* WebP
-      // but has never implemented canvas *encoding* to it, so toBlob would
-      // silently resolve `null` there. The WASM path works identically on
-      // every platform, so iOS gets the same compression as desktop. WebP's
-      // lossy mode still supports an alpha channel, so transparent PNGs
-      // are preserved.
-      let blob: Blob | null = null;
-      let outType = 'image/webp';
-      try {
-        const imageData = ctx.getImageData(0, 0, width, height);
-        const encoded = await encodeWebp(imageData, { quality: Math.round(settings.imageCompressionQuality * 100) });
-        blob = new Blob([encoded], { type: 'image/webp' });
-      } catch (err) {
-        console.error('[Spark Memo] WASM WebP encode failed, falling back to JPEG', err);
-        outType = 'image/jpeg';
-        blob = await new Promise<Blob | null>(resolve =>
-          canvas.toBlob(resolve, outType, settings.imageCompressionQuality));
-      }
-      if (!blob || blob.size >= file.size) return file;
-      return blob;
-    } catch (err) {
-      console.error('[Spark Memo] image compression failed, using original', err);
-      return file;
-    }
+    return compressImageFile(
+      file,
+      {
+        enabled: settings.imageCompressionEnabled,
+        quality: settings.imageCompressionQuality,
+        maxSize: settings.imageCompressionMaxSize,
+        preferJpeg: Platform.isIosApp,
+      },
+      {
+        createCanvas: () => createEl('canvas'),
+        decodeImage: blob => createImageBitmap(blob),
+      },
+    );
   }
 
   /**
@@ -3659,18 +3731,9 @@ export class JournalCaptureView extends ItemView {
     const firstFile = files[0];
     if (!firstFile) return;
 
-    const firstTime = await getImageCaptureTime(firstFile);
+    const { capturedAt: firstTime, gps: gpsCoord } = await readImageMetadata(firstFile);
     const diffMinutes = firstTime ? Math.abs(Date.now() - firstTime.getTime()) / 60000 : 0;
     const timeFound = firstTime !== null && diffMinutes > 5;
-
-    let gpsCoord: { latitude: number; longitude: number } | null = null;
-    if (firstFile.type === 'image/jpeg' || firstFile.type === 'image/jpg') {
-      try {
-        gpsCoord = readExifGpsLocation(await firstFile.arrayBuffer());
-      } catch {
-        gpsCoord = null;
-      }
-    }
 
     if (!timeFound && !gpsCoord) return;
 
@@ -4478,6 +4541,7 @@ export class JournalCaptureView extends ItemView {
     const hasContent =
       this.textareaEl.value.trim().length > 0 ||
       this.pendingImages.length > 0 ||
+      this.processingImages.length > 0 ||
       this.pendingAudio.length > 0 ||
       this.pendingFiles.length > 0 ||
       this.pendingLocation !== null ||
@@ -4496,9 +4560,10 @@ export class JournalCaptureView extends ItemView {
     this.capturePlaceholder?.sync();
     const hasContent = this.textareaEl.value.trim().length > 0
       || this.pendingImages.length > 0
+      || this.processingImages.length > 0
       || this.pendingAudio.length > 0
       || this.pendingFiles.length > 0;
-    const disabled = !hasContent || this.isSubmitting || this.recordingBusy;
+    const disabled = !hasContent || this.isSubmitting || this.recordingBusy || this.processingImages.length > 0;
     if (this.submitBtn.disabled !== disabled) {
       this.submitBtn.toggleClass('jp-capture-submit--disabled', disabled);
       this.submitBtn.disabled = disabled;
@@ -9267,7 +9332,7 @@ export class JournalCaptureView extends ItemView {
   // ── Submit / write path ─────────────────────────────────────────────────
 
   private async handleSubmit(): Promise<void> {
-    if (this.isSubmitting || this.recordingBusy || this.inputComposing) return;
+    if (this.isSubmitting || this.recordingBusy || this.inputComposing || this.processingImages.length > 0) return;
     const text = this.textareaEl.value;
     if (
       text.trim().length === 0
@@ -9314,6 +9379,8 @@ export class JournalCaptureView extends ItemView {
         this.editingEntry = null;
         this.existingEditAttachmentPaths.clear();
         this.editInitialSnapshot = null;
+        this.composerSessionVersion += 1;
+        this.clearProcessingImages();
         this.textareaEl.value = '';
         this.capturePlaceholder?.sync();
         this.pendingImages = [];
@@ -9417,6 +9484,8 @@ export class JournalCaptureView extends ItemView {
       this.textareaEl.value = '';
       this.clearSavedDraft();
       this.capturePlaceholder?.sync();
+      this.composerSessionVersion += 1;
+      this.clearProcessingImages();
       this.pendingImages = [];
       this.pendingAudio = [];
       this.pendingFiles = [];
@@ -9611,17 +9680,19 @@ function extractEntryTags(text: string): string[] {
  * or file-picker-selected files; a pasted screenshot's lastModified is
  * essentially "now", so it won't spuriously trigger the mismatch prompt).
  */
-async function getImageCaptureTime(file: File): Promise<Date | null> {
+async function readImageMetadata(file: File): Promise<{ capturedAt: Date | null; gps: ExifGpsCoordinate | null }> {
+  const fallback = file.lastModified ? new Date(file.lastModified) : null;
   if (file.type === 'image/jpeg' || file.type === 'image/jpg') {
     try {
-      const buffer = await file.arrayBuffer();
-      const exifDate = readExifCaptureDate(buffer);
-      if (exifDate) return exifDate;
+      const header = typeof file.slice === 'function' ? file.slice(0, EXIF_HEADER_MAX_BYTES) : file;
+      const buffer = await header.arrayBuffer();
+      const { capturedAt, gps } = readExifMetadata(buffer);
+      return { capturedAt: capturedAt ?? fallback, gps };
     } catch {
-      // fall through to lastModified
+      return { capturedAt: fallback, gps: null };
     }
   }
-  return file.lastModified ? new Date(file.lastModified) : null;
+  return { capturedAt: fallback, gps: null };
 }
 
 /**
