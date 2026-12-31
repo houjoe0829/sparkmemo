@@ -403,7 +403,6 @@
 .jp-capture-editor .cm-line.jp-md-task-done {
   color: var(--text-muted);
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-muted) 65%, transparent);
 }
 .jp-capture-editor .cm-line.jp-md-task-done .jp-md-task-marker {
   text-decoration: none;
@@ -533,7 +532,6 @@
 .jp-capture-editor .jp-md-link {
   color: var(--text-accent);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--text-accent) 45%, transparent);
   text-underline-offset: 2px;
 }
 .jp-capture-editor .jp-md-syntax-mark {
