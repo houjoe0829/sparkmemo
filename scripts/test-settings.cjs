@@ -238,14 +238,14 @@ const obsidian = {
 const root = path.resolve(__dirname, '..');
 const output = (await esbuild.build({
   stdin: {
-    contents: `export * from './src/i18n'; export { SparkMemoSettingTab, FolderSuggestModal } from './src/settings-tab'; export { DEFAULT_SETTINGS } from './src/section'; export { default as SparkMemoPlugin } from './src/main'; export { JournalCaptureView, CalendarPickerModal, ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal, TagDeleteConfirmModal, ImagePreviewModal } from './src/capture-view'; export { ShareCardModal } from './src/share-card-modal'; export { isMyClaudianAvailable, openMemoInMyClaudian } from './src/myclaudian-bridge';`,
+    contents: `export * from './src/i18n'; export { SparkMemoSettingTab, FolderSuggestModal } from './src/settings-tab'; export { DEFAULT_SETTINGS } from './src/section'; export { default as SparkMemoPlugin } from './src/main'; export { JournalCaptureView, CalendarPickerModal, ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal, TagDeleteConfirmModal, ImagePreviewModal, ThreadLinkExistingModal } from './src/capture-view'; export { ShareCardModal } from './src/share-card-modal'; export { isMyClaudianAvailable, openMemoInMyClaudian } from './src/myclaudian-bridge';`,
     resolveDir: root,
   },
   bundle: true, write: false, platform: 'node', format: 'cjs',
   external: ['obsidian', '@codemirror/*'],
   plugins: [{ name: 'test-calendar-export', setup(build) {
     build.onLoad({ filter: /capture-view\.ts$/ }, ({ path: file }) => ({
-      contents: require('node:fs').readFileSync(file, 'utf8') + '\nexport { CalendarPickerModal, ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal, TagDeleteConfirmModal, ImagePreviewModal };', loader: 'ts',
+      contents: require('node:fs').readFileSync(file, 'utf8') + '\nexport { CalendarPickerModal, ImageMetadataConfirmModal, DeleteConfirmModal, TagRenameModal, TagPickerModal, TagDeleteConfirmModal, ImagePreviewModal, ThreadLinkExistingModal };', loader: 'ts',
     }));
     build.onLoad({ filter: /settings-tab\.ts$/ }, ({ path: file }) => ({
       contents: require('node:fs').readFileSync(file, 'utf8') + '\nexport { FolderSuggestModal };', loader: 'ts',
@@ -2642,10 +2642,12 @@ test('follow-up menu, pill cancellation, flattening, submit block ID write, and 
     setup({ language: 'zh' });
     const rootFile = new TFile('Daily/2026-03-01.md');
     const followFile = new TFile('Daily/2026-06-15.md');
-    const files = [rootFile, followFile];
+    const todayFile = new TFile(`Daily/${moment().format('YYYY-MM-DD')}.md`);
+    const files = [rootFile, followFile, todayFile];
     const contents = new Map([
       [rootFile.path, '## Memo\n- 09:00 Initial idea\n'],
       [followFile.path, '## Memo\n- 14:20 Existing follow-up [[2026-03-01#^sm-root01|↩]]\n'],
+      [todayFile.path, '## Memo\n'],
     ]);
     setupDailyNotesMock(files, moment);
 
@@ -2664,11 +2666,17 @@ test('follow-up menu, pill cancellation, flattening, submit block ID write, and 
     view.timelineScrollEl = new Element();
     view.capturePaneEl = new Element();
     view.statsPaneEl = new Element();
-    view.inputCardEl = new Element();
+    view.inputCardEl = view.capturePaneEl.createDiv({ cls: 'jp-capture-card' });
+    view.zenBtn = view.inputCardEl.createEl('button');
     view.days = [];
     view.mountedEntryHeads = new Set();
     view.currentTab = 'capture';
     view.activeThreadKey = null;
+    view.draftThreadSource = null;
+    view.pendingThreadFocusComposer = false;
+    view.pendingThreadHighlight = null;
+    view.stashedHomeComposer = null;
+    view.threadReturnState = null;
     view.editingEntry = null;
     view.pendingFollowUp = null;
     view.pendingImages = [];
@@ -2680,6 +2688,7 @@ test('follow-up menu, pill cancellation, flattening, submit block ID write, and 
     view.pendingMetadataHint = null;
     view.lastAppliedMetadata = null;
     view.existingEditAttachmentPaths = new Set();
+    view.composerSessionVersion = 0;
     view.isSubmitting = false;
     view.recordingBusy = false;
     view.inputComposing = false;
@@ -2691,9 +2700,14 @@ test('follow-up menu, pill cancellation, flattening, submit block ID write, and 
       'renderCaptureTimePill', 'renderLocationPill', 'renderMetadataHintPill',
       'renderEditingPill', 'focusComposer', 'focusZenComposer',
       'rememberUsedTags', 'clearSavedDraft', 'markObservedToday',
-      'scheduleThreadIndexRefresh',
+      'scheduleThreadIndexRefresh', 'applyImageGrid', 'attachImagePreviews',
+      'renderFileEmbedCards', 'attachTagClickHandlers', 'registerEntryMenu',
+      'setCardHovered', 'syncComposerCompactState', 'collapseComposerAfterSubmit',
+      'clearProcessingImages',
     ]) view[method] = () => {};
+    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
     view.confirmDiscardIfDirty = async () => true;
+    view.hasUnsavedComposerContent = () => view.textareaEl.value.trim().length > 0;
     view.getComposerSnapshot = () => '';
     view.composerHandle = { scrollToEnd() {} };
     view.timelineScrollEl.scrollTo = () => {};
@@ -2701,7 +2715,11 @@ test('follow-up menu, pill cancellation, flattening, submit block ID write, and 
     const writtenPayloads = [];
     view.plugin = {
       settings: { ...DEFAULT_SETTINGS },
-      writeJournalEntry: async payload => { writtenPayloads.push(payload); return true; },
+      writeJournalEntry: async (payload, stamp) => {
+        writtenPayloads.push(payload);
+        contents.set(todayFile.path, `${contents.get(todayFile.path)}- ${stamp} ${payload}\n`);
+        return true;
+      },
     };
     const modifiedFiles = new Map();
     view.app = {
@@ -2726,37 +2744,61 @@ test('follow-up menu, pill cancellation, flattening, submit block ID write, and 
     assert.ok(followUpItem);
     assert.equal(followUpItem.icon, 'corner-down-right');
 
-    // Starting and cancelling follow-up never modifies source note
+    // Starting follow-up on a standalone memo opens draft Thread view and stashes home draft
+    view.textareaEl.value = 'Unsent home draft';
     await view.startFollowUp(rootDay, rootEntry);
+    assert.equal(view.threadBarEl.hidden, false);
+    assert.equal(view.activeThreadKey, null);
+    assert.ok(view.draftThreadSource);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--in-thread'), true);
+    assert.ok(view.timelineEl.querySelector('.jp-thread-composer-slot').contains(view.inputCardEl));
+    assert.equal(view.zenBtn.hidden, true);
+    assert.equal(view.textareaEl.value, '');
     assert.ok(view.pendingFollowUp);
-    assert.ok(!view.followUpPillEl.classes.has('jp-location-pill--hidden'));
-    assert.equal(view.followUpPillEl.querySelector('.jp-capture-time-pill-clear').getAttribute('aria-label'), t('capture.cancelFollowUp'));
-    await view.followUpPillEl.querySelector('.jp-capture-time-pill-clear').click();
-    assert.equal(view.pendingFollowUp, null);
-    assert.ok(view.followUpPillEl.classes.has('jp-location-pill--hidden'));
     assert.equal(modifiedFiles.size, 0);
 
-    // Submitting a first follow-up appends ^sm-xxxxxx to root note and links new memo
+    // Backing out without submitting never modifies source note and restores home composer + draft
+    await view.threadBackBtn.click();
+    assert.equal(view.activeThreadKey, null);
+    assert.equal(view.draftThreadSource, null);
+    assert.equal(view.threadBarEl.hidden, true);
+    assert.equal(view.inputCardEl.parentElement, view.capturePaneEl);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--in-thread'), false);
+    assert.equal(view.zenBtn.hidden, false);
+    assert.equal(view.textareaEl.value, 'Unsent home draft');
+    assert.equal(view.pendingFollowUp, null);
+    assert.equal(modifiedFiles.size, 0);
+
+    // Submitting a first follow-up in draft mode appends ^sm-xxxxxx to root, writes backlink, and promotes thread
+    view.textareaEl.value = '';
     await view.startFollowUp(rootDay, rootEntry);
     view.textareaEl.value = 'New follow-up note';
     await view.handleSubmit();
-    assert.equal(view.pendingFollowUp, null);
     const updatedRoot = modifiedFiles.get(rootFile.path);
     assert.match(updatedRoot, /## Memo\n- 09:00 Initial idea \^sm-[a-z0-9]{6}\n/);
     const blockId = updatedRoot.match(/\^(sm-[a-z0-9]{6})/)[1];
     assert.equal(writtenPayloads.length, 1);
     assert.equal(writtenPayloads[0], `New follow-up note [[2026-03-01#^${blockId}|↩]]`);
+    assert.equal(view.draftThreadSource, null);
+    assert.equal(view.activeThreadKey, `${rootFile.path}#${blockId}`);
+    assert.ok(view.timelineEl.querySelector('.jp-thread-composer-slot').contains(view.inputCardEl));
 
-    // Following up on an existing follow-up flattens directly to root's block ID
+    // Following up on an existing follow-up opens its persisted thread directly
+    await view.closeThreadView();
     const followDay = { date: moment('2026-06-15'), el: new Element(), scope: { register() {} }, filePath: followFile.path };
     const existingFollowEntry = { timestamp: '14:20', text: 'Existing follow-up [[2026-03-01#^sm-root01|↩]]', lineIndex: 0 };
     await view.startFollowUp(followDay, existingFollowEntry);
+    assert.equal(view.draftThreadSource, null);
     assert.equal(view.pendingFollowUp.existingBlockId, 'sm-root01');
     assert.equal(view.pendingFollowUp.rootFilePath, rootFile.path);
+    assert.ok(view.timelineEl.querySelector('.jp-thread-composer-slot').contains(view.inputCardEl));
 
-    // Editing a follow-up entry strips metadata in composer and restores it on save
+    // Editing a follow-up entry exits Thread view, strips metadata in composer, and restores it on save
     await view.startEdit(followDay, existingFollowEntry);
+    assert.equal(view.activeThreadKey, null);
+    assert.equal(view.draftThreadSource, null);
     assert.equal(view.pendingFollowUp, null);
+    assert.equal(view.inputCardEl.parentElement, view.capturePaneEl);
     assert.equal(view.textareaEl.value, 'Existing follow-up');
     const saved = await view.updateEditedEntry('Edited follow-up', view.editingEntry);
     assert.equal(saved, true);
@@ -2792,7 +2834,7 @@ test('thread chip renders inline with count and opens/closes Thread detail view 
     view.buildTabBar(root);
     view.capturePaneEl = new Element();
     view.statsPaneEl = new Element();
-    view.inputCardEl = new Element();
+    view.inputCardEl = view.capturePaneEl.createDiv({ cls: 'jp-capture-card' });
     view.timelineEl = new Element();
     view.timelineScrollEl = new Element();
     view.sentinelEl = new Element('div', { cls: 'jp-timeline-sentinel' });
@@ -2842,7 +2884,9 @@ test('thread chip renders inline with count and opens/closes Thread detail view 
     // Open Thread detail view by clicking the chip
     await rootChip.click();
     assert.equal(view.threadBarEl.hidden, false);
-    assert.equal(view.inputCardEl.hidden, true);
+    assert.equal(view.inputCardEl.hidden, false);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--in-thread'), true);
+    assert.ok(view.timelineEl.querySelector('.jp-thread-composer-slot').contains(view.inputCardEl));
     assert.ok(view.activeThreadKey.endsWith('#sm-abc123'));
     assert.deepEqual(
       view.timelineEl.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent),
@@ -2850,11 +2894,13 @@ test('thread chip renders inline with count and opens/closes Thread detail view 
     );
     assert.equal(view.timelineEl.querySelectorAll('.jp-thread-jump-btn').length, 2);
 
-    // Clicking back restores capture view
+    // Clicking back restores capture view and moves inputCardEl back home
     await view.threadBackBtn.click();
     assert.equal(view.activeThreadKey, null);
     assert.equal(view.threadBarEl.hidden, true);
     assert.equal(view.inputCardEl.hidden, false);
+    assert.equal(view.inputCardEl.parentElement, view.capturePaneEl);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--in-thread'), false);
   } finally {
     obsidian.moment = stub;
     runtimeWindow.app.internalPlugins = originalInternalPlugins;
@@ -2891,7 +2937,7 @@ test('location chip opens two-option menu, launches default maps, drills into sa
     view.buildTabBar(root);
     view.capturePaneEl = new Element();
     view.statsPaneEl = new Element();
-    view.inputCardEl = new Element();
+    view.inputCardEl = view.capturePaneEl.createDiv({ cls: 'jp-capture-card' });
     view.timelineEl = new Element();
     view.timelineScrollEl = new Element();
     view.sentinelEl = new Element('div', { cls: 'jp-timeline-sentinel' });
@@ -4223,6 +4269,268 @@ test('redundant success toasts are suppressed while Zen, backdated, and error no
     assert.ok(shareModalSrc.includes("this.copyBtnLabel.setText(t('shareCard.copied'))"));
     assert.ok(shareModalSrc.includes("notice(t('notice.imageCopyFailed'"));
     assert.ok(shareModalSrc.includes("notice(t('notice.imageSaveFailed'"));
+  }
+});
+
+test('thread detail footer supports inline new follow-up composer and link-existing modal', async () => {
+  const moment = require('moment');
+  const stub = obsidian.moment;
+  obsidian.moment = moment;
+  const originalInternalPlugins = runtimeWindow.app.internalPlugins;
+  const originalVault = runtimeWindow.app.vault;
+  const originalWindowMoment = runtimeWindow.moment;
+  const { ThreadLinkExistingModal } = loaded.exports;
+  try {
+    setup({ language: 'zh' });
+    const earlierFile = new TFile('Daily/2026-02-10.md');
+    const rootFile = new TFile('Daily/2026-03-01.md');
+    const followFile = new TFile('Daily/2026-06-15.md');
+    const otherRootFile = new TFile('Daily/2026-04-01.md');
+    const otherFollowFile = new TFile('Daily/2026-04-02.md');
+    const exifDayFile = new TFile('Daily/2026-05-01.md');
+    const todayFile = new TFile(`Daily/${moment().format('YYYY-MM-DD')}.md`);
+    const files = [earlierFile, rootFile, followFile, otherRootFile, otherFollowFile, exifDayFile, todayFile];
+    const contents = new Map([
+      [earlierFile.path, '## Memo\n- 08:30 Earlier Zune hint ^user-keep\n'],
+      [rootFile.path, '## Memo\n- 09:00 Root idea ^sm-abc123\n'],
+      [followFile.path, '## Memo\n- 18:00 Follow-up thought [[2026-03-01#^sm-abc123|↩]]\n'],
+      [otherRootFile.path, '## Memo\n- 10:00 Other root ^sm-oth001\n'],
+      [otherFollowFile.path, '## Memo\n- 11:00 Other follow [[2026-04-01#^sm-oth001|↩]]\n'],
+      [exifDayFile.path, '## Memo\n- 15:29 Later time\n- 12:57 Earlier EXIF time\n'],
+      [todayFile.path, '## Memo\n'],
+    ]);
+    setupDailyNotesMock(files, moment);
+
+    const view = Object.create(JournalCaptureView.prototype);
+    const root = new Element();
+    view.buildTabBar(root);
+    view.capturePaneEl = new Element();
+    view.statsPaneEl = new Element();
+    view.inputCardEl = view.capturePaneEl.createDiv({ cls: 'jp-capture-card' });
+    view.topPillRowEl = view.inputCardEl.createDiv({ cls: 'jp-capture-top-pill-row' });
+    view.followUpPillEl = view.topPillRowEl.createDiv({ cls: 'jp-capture-time-pill jp-followup-pill jp-location-pill--hidden' });
+    view.textareaEl = view.inputCardEl.createEl('textarea');
+    view.submitBtn = view.inputCardEl.createEl('button');
+    view.zenBtn = view.inputCardEl.createEl('button');
+    view.timelineEl = new Element();
+    view.timelineScrollEl = new Element();
+    view.sentinelEl = new Element('div', { cls: 'jp-timeline-sentinel' });
+    view.days = [];
+    view.mountedEntryHeads = new Set();
+    view.currentTab = 'capture';
+    view.activeThreadKey = null;
+    view.draftThreadSource = null;
+    view.pendingThreadFocusComposer = false;
+    view.pendingThreadHighlight = null;
+    view.stashedHomeComposer = null;
+    view.threadReturnState = null;
+    view.threadIndex = null;
+    view.threadLoadPromise = null;
+    view.pendingFollowUp = null;
+    view.pendingImages = [];
+    view.processingImages = [];
+    view.pendingAudio = [];
+    view.pendingFiles = [];
+    view.pendingCaptureOverride = null;
+    view.pendingLocation = null;
+    view.pendingMetadataHint = null;
+    view.lastAppliedMetadata = null;
+    view.editingEntry = null;
+    view.composerSessionVersion = 0;
+    view.recordingBusy = false;
+    view.inputComposing = false;
+    view.isSubmitting = false;
+    view.zenMode = false;
+    let fullRebuildCalls = 0;
+    view.fullRebuild = async () => { fullRebuildCalls++; };
+    view.renderEntryBody = async (text, bubble) => { bubble.setText(text); };
+    for (const method of [
+      'applyImageGrid', 'attachImagePreviews', 'renderFileEmbedCards', 'attachTagClickHandlers',
+      'registerEntryMenu', 'setCardHovered', 'syncComposerCompactState', 'focusComposer',
+      'clearProcessingImages', 'clearSavedDraft', 'renderAttachmentList', 'renderCaptureTimePill',
+      'renderLocationPill', 'renderMetadataHintPill', 'autoResizeTextarea', 'refreshSubmitState',
+      'collapseComposerAfterSubmit', 'rememberUsedTags',
+    ]) view[method] = () => {};
+    view.plugin = {
+      settings: { ...DEFAULT_SETTINGS },
+      writeJournalEntry: async (payload, stamp) => {
+        const current = contents.get(todayFile.path);
+        contents.set(todayFile.path, `${current}- ${stamp} ${payload}\n`);
+        return true;
+      },
+    };
+    view.app = {
+      vault: {
+        getAbstractFileByPath: p => files.find(f => f.path === p) || null,
+        cachedRead: async f => contents.get(f.path),
+        read: async f => contents.get(f.path),
+        modify: async (f, next) => { contents.set(f.path, next); },
+      },
+      metadataCache: {
+        getFirstLinkpathDest: linkText => files.find(f => f.basename === linkText) || null,
+        fileToLinktext: f => f.basename,
+      },
+    };
+
+    await view.loadThreadIndex();
+    const threadKey = `${rootFile.path}#sm-abc123`;
+    let placeholderSyncedWhileMounted = false;
+    view.capturePlaceholder = {
+      sync() {
+        placeholderSyncedWhileMounted = view.timelineEl.contains(view.inputCardEl);
+      },
+    };
+    view.openThreadView(threadKey);
+    assert.equal(placeholderSyncedWhileMounted, true);
+
+    const footerBtns = view.timelineEl.querySelectorAll('.jp-thread-footer-btn');
+    assert.equal(footerBtns.length, 1);
+    assert.equal(footerBtns[0].textContent, t('thread.linkExisting'));
+    assert.equal(footerBtns[0].getAttribute('title'), undefined);
+
+    // Bottom composer is directly mounted below the last card and Zen button is hidden
+    assert.equal(view.inputCardEl.hidden, false);
+    assert.equal(view.inputCardEl.hasClass('jp-capture-card--in-thread'), true);
+    assert.ok(view.timelineEl.querySelector('.jp-thread-composer-slot').contains(view.inputCardEl));
+    assert.equal(view.zenBtn.hidden, true);
+    assert.ok(view.pendingFollowUp);
+    assert.equal(view.pendingFollowUp.existingBlockId, 'sm-abc123');
+
+    // Submit directly inside thread view without fullRebuild; composer stays mounted at bottom
+    view.textareaEl.value = 'Fresh inline follow-up';
+    await view.handleSubmit();
+    assert.equal(fullRebuildCalls, 0);
+    assert.equal(view.activeThreadKey, threadKey);
+    assert.equal(view.inputCardEl.hidden, false);
+    assert.ok(view.timelineEl.querySelector('.jp-thread-composer-slot').contains(view.inputCardEl));
+    assert.equal(view.zenBtn.hidden, true);
+    assert.deepEqual(
+      view.timelineEl.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent),
+      ['Root idea', 'Follow-up thought', 'Fresh inline follow-up'],
+    );
+    assert.match(contents.get(todayFile.path), /Fresh inline follow-up \[\[2026-03-01#\^sm-abc123\|↩\]\]/);
+
+    // Collect candidates: already-linked entries marked disabled; lone block ID stays selectable
+    const candidates = await view.collectThreadLinkCandidates();
+    const byText = snippet => candidates.find(c => c.previewText.includes(snippet));
+    assert.equal(byText('Root idea').isAlreadyLinked, true);
+    assert.equal(byText('Follow-up thought').isAlreadyLinked, true);
+    assert.equal(byText('Other root').isAlreadyLinked, true);
+    assert.equal(byText('Other follow').isAlreadyLinked, true);
+    assert.equal(byText('Earlier Zune hint').isAlreadyLinked, false);
+    const sameDayCandidates = candidates.filter(c => c.dateKey === '2026-05-01');
+    assert.equal(sameDayCandidates.map(c => c.timestamp).join(','), '15:29,12:57');
+
+    // CSS guard: vertical modal list items must never shrink or inherit nowrap button styles,
+    // and centered vertical connector lines must connect thread cards to the bottom composer.
+    const css = assertionCss(path.join(__dirname, '../styles.css'));
+    const itemRule = css.match(/\.jp-thread-link-item\s*\{([^}]*)\}/)?.[1] || '';
+    assert.match(itemRule, /flex\s*:\s*0\s+0\s+auto\s*;/);
+    assert.match(itemRule, /white-space\s*:\s*normal\s*;/);
+    const connectorRule = css.match(/\.jp-timeline--feed \.jp-thread-timeline \.jp-timeline-entry:not\(\.jp-timeline-entry--header\)::after\s*\{([^}]*)\}/)?.[1] || '';
+    assert.match(connectorRule, /left\s*:\s*50%\s*;/);
+    assert.match(connectorRule, /width\s*:\s*2px\s*;/);
+
+    // Modal renders disabled badge, ignores clicks on disabled items, filters, and invokes onSelect
+    let selectedCandidate = null;
+    const modal = new ThreadLinkExistingModal({}, {
+      loadCandidates: async () => candidates,
+      onSelect: async (cand) => {
+        selectedCandidate = cand;
+        return view.linkExistingEntryToThread(view.threadIndex.threads.get(threadKey), cand);
+      },
+    });
+    modal.open();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const modalItems = modal.contentEl.querySelectorAll('.jp-thread-link-item');
+    const disabledItem = modalItems.find(el => el.textContent.includes('Other root'));
+    assert.ok(disabledItem);
+    assert.equal(disabledItem.tagName, 'div');
+    assert.equal(disabledItem.hasClass('jp-thread-link-item--disabled'), true);
+    assert.equal(disabledItem.getAttribute('role'), 'button');
+    assert.equal(disabledItem.getAttribute('aria-disabled'), 'true');
+    assert.equal(disabledItem.getAttribute('tabindex'), undefined);
+    assert.ok(disabledItem.querySelector('.jp-thread-linked-badge'));
+    const enabledItem = modalItems.find(el => el.textContent.includes('Earlier Zune hint'));
+    assert.ok(enabledItem);
+    assert.equal(enabledItem.tagName, 'div');
+    assert.equal(enabledItem.getAttribute('role'), 'button');
+    assert.equal(enabledItem.getAttribute('tabindex'), '0');
+    await disabledItem.click();
+    assert.equal(selectedCandidate, null);
+
+    // Filter live
+    const prevSetTimeout = runtimeWindow.setTimeout;
+    const prevClearTimeout = runtimeWindow.clearTimeout;
+    const timers = new Map();
+    let nextTimerId = 1;
+    try {
+      runtimeWindow.setTimeout = (fn) => {
+        const id = nextTimerId++;
+        timers.set(id, fn);
+        return id;
+      };
+      runtimeWindow.clearTimeout = (id) => { timers.delete(id); };
+
+      const searchInput = modal.contentEl.querySelector('.jp-thread-link-search-input');
+      searchInput.value = 'Zune';
+      searchInput.dispatchEvent({ type: 'input' });
+      assert.equal(timers.size, 1);
+      for (const fn of [...timers.values()]) fn();
+      timers.clear();
+
+      const filteredItems = modal.contentEl.querySelectorAll('.jp-thread-link-item');
+      assert.equal(filteredItems.length, 1);
+      assert.ok(filteredItems[0].textContent.includes('Earlier Zune hint'));
+      await filteredItems[0].click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    } finally {
+      runtimeWindow.setTimeout = prevSetTimeout;
+      runtimeWindow.clearTimeout = prevClearTimeout;
+    }
+
+    // Verify backlink written BEFORE existing ^user-keep and chronological re-render with single latest dot
+    assert.equal(
+      contents.get(earlierFile.path),
+      '## Memo\n- 08:30 Earlier Zune hint [[2026-03-01#^sm-abc123|↩]] ^user-keep\n',
+    );
+    assert.deepEqual(
+      view.timelineEl.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent),
+      ['Earlier Zune hint', 'Root idea', 'Follow-up thought', 'Fresh inline follow-up'],
+    );
+    assert.equal(view.timelineEl.querySelectorAll('.jp-timeline-dot--latest').length, 1);
+    assert.equal(modal.opened, false);
+
+    // Draft-thread mode can directly link two standalone memos on the same day
+    await view.closeThreadView();
+    const exifDay = { date: moment('2026-05-01'), el: new Element(), scope: { register() {} }, filePath: exifDayFile.path };
+    const draftRootEntry = { timestamp: '15:29', text: 'Later time', lineIndex: 0 };
+    await view.startFollowUp(exifDay, draftRootEntry);
+    assert.ok(view.draftThreadSource);
+    const draftCandidates = await view.collectThreadLinkCandidates();
+    const sameDayDraftRoot = draftCandidates.find(c => c.dateKey === '2026-05-01' && c.timestamp === '15:29');
+    const sameDaySecond = draftCandidates.find(c => c.dateKey === '2026-05-01' && c.timestamp === '12:57');
+    assert.equal(sameDayDraftRoot.isAlreadyLinked, true);
+    assert.equal(sameDaySecond.isAlreadyLinked, false);
+    const linked = await view.linkExistingEntryToThread(null, sameDaySecond);
+    assert.equal(linked, true);
+    assert.equal(view.draftThreadSource, null);
+    assert.ok(view.activeThreadKey && view.activeThreadKey.startsWith(`${exifDayFile.path}#sm-`));
+    const draftBlockId = view.activeThreadKey.split('#')[1];
+    assert.equal(
+      contents.get(exifDayFile.path),
+      `## Memo\n- 15:29 Later time ^${draftBlockId}\n- 12:57 Earlier EXIF time [[2026-05-01#^${draftBlockId}|↩]]\n`,
+    );
+    assert.deepEqual(
+      view.timelineEl.querySelectorAll('.jp-timeline-bubble').map(b => b.textContent),
+      ['Earlier EXIF time', 'Later time'],
+    );
+  } finally {
+    obsidian.moment = stub;
+    runtimeWindow.app.internalPlugins = originalInternalPlugins;
+    runtimeWindow.app.vault = originalVault;
+    runtimeWindow.moment = originalWindowMoment;
   }
 });
 

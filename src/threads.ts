@@ -230,6 +230,91 @@ export function ensureEntryBlockIdInSection(
   };
 }
 
+/**
+ * Determine whether an entry is already part of any thread (either as a root
+ * with follow-ups or as a follow-up itself). Entries with only a lone unrelated
+ * `^blockId` and no follow-up relationship return `false`.
+ */
+export function isEntryAlreadyLinkedInThread(
+  threadIndex: ThreadIndex | null,
+  filePath: string,
+  lineIndex: number,
+  meta: EntryThreadMeta,
+): boolean {
+  if (meta.followUpTarget !== null) return true;
+  if (!threadIndex) return false;
+  return threadIndex.entryToThreadKey.has(makeThreadEntryKey(filePath, lineIndex));
+}
+
+/**
+ * Attach a follow-up backlink (`[[linkText#^blockId|↩]]`) to an existing entry
+ * inside the target section without modifying its body, timestamp, location, or
+ * attachments. Preserves any existing trailing `^blockId` at the absolute end.
+ */
+export function attachFollowUpToEntryInSection(
+  content: string,
+  settings: SparkMemoSettings,
+  lineIndex: number,
+  followUpTarget: FollowUpTarget,
+): { content: string; changed: boolean; reason?: 'missing-section' | 'invalid-line' | 'already-linked' } {
+  const section = findSection(content, settings.targetHeading, settings.headingLevel);
+  if (!section) return { content, changed: false, reason: 'missing-section' };
+
+  const sectionText = content.slice(section.from, section.to);
+  const lines = sectionText.split('\n');
+  if (lineIndex < 0 || lineIndex >= lines.length) {
+    return { content, changed: false, reason: 'invalid-line' };
+  }
+
+  const tsRe = new RegExp(`^[-*+]\\s+(${settings.timestampPattern})(?=\\s|$)`);
+  const headMatch = lines[lineIndex].match(tsRe);
+  if (!headMatch) {
+    return { content, changed: false, reason: 'invalid-line' };
+  }
+
+  let end = lineIndex + 1;
+  while (end < lines.length && isContinuationLine(lines, end)) {
+    end++;
+  }
+
+  const headBody = lines[lineIndex].slice(headMatch[0].length).replace(/^[ \t]+/, '');
+  const entryText = [headBody, ...lines.slice(lineIndex + 1, end)].join('\n');
+  const existingMeta = extractThreadMetadata(entryText);
+  if (existingMeta.followUpTarget !== null) {
+    return { content, changed: false, reason: 'already-linked' };
+  }
+
+  let lastNonEmpty = end - 1;
+  while (lastNonEmpty > lineIndex && lines[lastNonEmpty].trim().length === 0) {
+    lastNonEmpty--;
+  }
+
+  const linkToken = `[[${followUpTarget.linkText}#^${followUpTarget.blockId}|↩]]`;
+  const lastLine = lines[lastNonEmpty];
+  const idMatch = lastLine.match(TRAILING_BLOCK_ID_RE);
+
+  if (idMatch) {
+    const existingId = idMatch[1];
+    const beforeId = lastLine.slice(0, idMatch.index ?? 0);
+    if (beforeId.trim().length === 0) {
+      const indent = lastLine.match(/^[ \t]*/)?.[0] ?? '  ';
+      lines[lastNonEmpty] = `${indent}${linkToken} ^${existingId}`;
+    } else {
+      lines[lastNonEmpty] = `${beforeId.replace(/[ \t]+$/, '')} ${linkToken} ^${existingId}`;
+    }
+  } else if (FENCE_CLOSE_RE.test(lastLine)) {
+    lines.splice(lastNonEmpty + 1, 0, `  ${linkToken}`);
+  } else {
+    lines[lastNonEmpty] = `${lastLine.replace(/[ \t]+$/, '')} ${linkToken}`;
+  }
+
+  const newSection = lines.join('\n');
+  return {
+    content: content.slice(0, section.from) + newSection + content.slice(section.to),
+    changed: true,
+  };
+}
+
 function compareThreadRecords(a: ThreadEntryRecord, b: ThreadEntryRecord): number {
   if (a.dateKey !== b.dateKey) return a.dateKey < b.dateKey ? -1 : 1;
   if (a.timestamp !== b.timestamp) return a.timestamp < b.timestamp ? -1 : 1;

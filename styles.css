@@ -1278,13 +1278,210 @@
   text-overflow: ellipsis;
 }
 
-/* Thread detail view timeline and per-entry jump button. */
+/* Thread detail view timeline, centered connector lines, and bottom composer. */
 .jp-thread-timeline {
   padding-top: 2px;
+}
+.jp-timeline--feed .jp-thread-timeline .jp-timeline-entry:not(.jp-timeline-entry--header) {
+  position: relative;
+  margin-bottom: 18px;
+}
+.jp-timeline--feed .jp-thread-timeline .jp-timeline-entry:not(.jp-timeline-entry--header)::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 1px);
+  transform: translateX(-50%);
+  width: 2px;
+  height: 18px;
+  background: color-mix(in srgb, var(--jp-tl-dot) 28%, var(--background-modifier-border));
+  pointer-events: none;
+}
+.jp-thread-composer-slot {
+  position: relative;
+}
+.jp-capture-card--in-thread {
+  margin-bottom: 0;
+}
+.jp-capture-card--in-thread .jp-followup-pill {
+  display: none;
 }
 .jp-thread-jump-btn {
   margin-left: auto;
   flex-shrink: 0;
+}
+.jp-thread-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0 8px;
+}
+.jp-thread-footer-btn {
+  cursor: pointer;
+}
+.jp-thread-footer-btn.jp-thread-footer-btn.jp-thread-footer-btn {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 120px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: var(--jp-radius-md, 8px);
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.jp-thread-footer-btn.jp-thread-footer-btn.jp-thread-footer-btn:hover {
+  background: color-mix(in srgb, var(--jp-tl-dot) 10%, var(--background-secondary));
+  border-color: color-mix(in srgb, var(--jp-tl-dot) 35%, var(--background-modifier-border));
+  color: var(--jp-tl-dot);
+  box-shadow: none;
+}
+.jp-thread-footer-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.jp-thread-footer-btn-icon.jp-thread-footer-btn-icon.jp-thread-footer-btn-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Link existing memo modal */
+.jp-thread-link-modal {
+  --jp-tl-dot: var(--jp-ts-color, #7c3aed);
+  width: min(480px, 92vw);
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+}
+.jp-thread-link-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.jp-thread-link-search-wrap {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 0 10px 0 12px;
+  margin-top: 8px;
+  border-radius: var(--jp-radius-md, 8px);
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+.jp-thread-link-search-wrap:focus-within {
+  background: var(--background-primary);
+  border-color: color-mix(in srgb, var(--jp-tl-dot) 55%, var(--background-modifier-border));
+}
+.jp-thread-link-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.modal.jp-thread-link-modal button.jp-search-bar-clear-btn.jp-search-bar-clear-btn.jp-search-bar-clear-btn:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+  box-shadow: none;
+}
+.jp-thread-link-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 55vh;
+  overflow-y: auto;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 2px 4px 2px 0;
+}
+.jp-thread-link-item {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 12px;
+  gap: 5px;
+  border-radius: var(--jp-radius-md, 8px);
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.jp-thread-link-item:not(.jp-thread-link-item--disabled):hover,
+.jp-thread-link-item:not(.jp-thread-link-item--disabled):focus-visible {
+  background: color-mix(in srgb, var(--jp-tl-dot) 7%, var(--background-primary));
+  border-color: color-mix(in srgb, var(--jp-tl-dot) 38%, var(--background-modifier-border));
+  outline: none;
+}
+.jp-thread-link-item.jp-thread-link-item--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: var(--background-secondary);
+}
+.jp-thread-link-item-meta {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 6px;
+  min-width: 0;
+}
+.jp-thread-link-item-loc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jp-thread-linked-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 1px 7px;
+  border-radius: var(--jp-radius-pill, 999px);
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+.jp-thread-link-item-preview {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-normal);
+  white-space: normal;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.jp-thread-link-status {
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 .jp-capture-time-pill-icon {
   display: inline-flex;
