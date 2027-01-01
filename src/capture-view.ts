@@ -10856,7 +10856,7 @@ class ImagePreviewModal extends Modal {
   private longPressStartX = 0;
   private longPressStartY = 0;
   private longPressFired = false;
-  private suppressNextClick = false;
+  private suppressClickUntil = 0;
   private menuOpen = false;
   private dismissMobileMenu: (() => void) | null = null;
   private keyHandler = (ev: KeyboardEvent) => this.onKeyDown(ev);
@@ -10918,10 +10918,10 @@ class ImagePreviewModal extends Modal {
 
     // Drag to pan when zoomed; pinch to zoom with two fingers; swipe left/right when not zoomed.
     img.addEventListener('pointerdown', (ev: PointerEvent) => {
-      if (this.menuOpen) return;
       this.cancelLongPress();
+      this.suppressClickUntil = 0;
+      if (this.menuOpen) return;
       this.longPressFired = false;
-      this.suppressNextClick = false;
       this.activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       if (this.activePointers.size === 2) {
         const pts = [...this.activePointers.values()];
@@ -10950,7 +10950,6 @@ class ImagePreviewModal extends Modal {
             return;
           }
           this.longPressFired = true;
-          this.suppressNextClick = true;
           this.moved = true;
           this.dragging = false;
           this.swiping = false;
@@ -11027,6 +11026,7 @@ class ImagePreviewModal extends Modal {
       this.cancelLongPress();
       this.activePointers.delete(ev.pointerId);
       if (this.longPressFired) {
+        this.suppressClickUntil = Date.now() + 400;
         if (img.hasPointerCapture?.(ev.pointerId)) img.releasePointerCapture(ev.pointerId);
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -11069,11 +11069,14 @@ class ImagePreviewModal extends Modal {
       this.applyTransform();
     });
     img.addEventListener('click', (ev) => {
-      if (this.suppressNextClick) {
-        this.suppressNextClick = false;
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        return;
+      if (this.suppressClickUntil > 0) {
+        const withinWindow = Date.now() < this.suppressClickUntil;
+        this.suppressClickUntil = 0;
+        if (withinWindow) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          return;
+        }
       }
       if (this.menuOpen) return;
       if (this.moved) {
@@ -11101,14 +11104,37 @@ class ImagePreviewModal extends Modal {
   private openPreviewMenu(x: number, y: number): void {
     const menu = new Menu();
     if (Platform.isMobile) {
+      let preloaded: {
+        blob: Blob;
+        file: File | null;
+        shareName: string;
+        mime: string;
+      } | null = null;
+      const preloadPromise = (async (): Promise<{
+        blob: Blob;
+        file: File | null;
+        shareName: string;
+        mime: string;
+      } | null> => {
+        try {
+          const res = await this.prepareShareableImage();
+          preloaded = res;
+          return res;
+        } catch {
+          return null;
+        }
+      })();
+
       menu.addItem(i => i
         .setTitle(t('preview.copyImage'))
         .setIcon('copy')
-        .onClick(() => void this.copyCurrentImage()));
+        .onClick(() => void this.copyCurrentImage(
+          preloaded?.mime === 'image/png' ? preloaded.blob : undefined,
+        )));
       menu.addItem(i => i
         .setTitle(t('shareCard.shareImage'))
         .setIcon('share')
-        .onClick(() => void this.shareOrSaveCurrentImage()));
+        .onClick(() => void this.shareOrSaveCurrentImage(preloaded, preloadPromise)));
       if (this.items[this.index].path) {
         menu.addItem(i => i
           .setTitle(t('preview.copyImageLink'))
@@ -11184,14 +11210,130 @@ class ImagePreviewModal extends Modal {
   }
 
   /**
-   * Share or save the current image on mobile. Local non-SVG vault files use
-   * Obsidian's native share sheet; everything else uses Web Share (converting
-   * SVG to PNG first) and falls back to browser download.
+   * Prepare a Photos-compatible image file for iOS Web Share. PNG/JPEG/GIF
+   * keep their original bytes; WebP/SVG/AVIF and unknown formats convert to PNG.
    */
-  private async shareOrSaveCurrentImage(): Promise<void> {
+  private async prepareShareableImage(): Promise<{
+    blob: Blob;
+    file: File | null;
+    shareName: string;
+    mime: string;
+  }> {
+    const blob = await this.currentBlob();
+    const trimmed = this.currentFileName().trim() || 'image.png';
+    const replaceExt = (name: string, ext: string): string => (
+      /\.[a-z0-9]+$/i.test(name) ? name.replace(/\.[a-z0-9]+$/i, `.${ext}`) : `${name}.${ext}`
+    );
+    const type = (blob.type || '').toLowerCase().split(';')[0].trim();
+
+    let needsPngConvert = true;
+    let mime = 'image/png';
+    let shareName = replaceExt(trimmed, 'png');
+    if (type === 'image/jpeg' || (!type && /\.jpe?g$/i.test(trimmed))) {
+      needsPngConvert = false;
+      mime = 'image/jpeg';
+      shareName = /\.jpe?g$/i.test(trimmed) ? trimmed : replaceExt(trimmed, 'jpg');
+    } else if (type === 'image/png' || (!type && /\.png$/i.test(trimmed))) {
+      needsPngConvert = false;
+      mime = 'image/png';
+      shareName = /\.png$/i.test(trimmed) ? trimmed : replaceExt(trimmed, 'png');
+    } else if (type === 'image/gif' || (!type && /\.gif$/i.test(trimmed))) {
+      needsPngConvert = false;
+      mime = 'image/gif';
+      shareName = /\.gif$/i.test(trimmed) ? trimmed : replaceExt(trimmed, 'gif');
+    }
+
+    const outBlob = needsPngConvert
+      ? await this.toPng(blob)
+      : new Blob([await blob.arrayBuffer()], { type: mime });
+    const file = typeof File === 'function'
+      ? new File([outBlob], shareName, { type: mime })
+      : null;
+    return { blob: outBlob, file, shareName, mime };
+  }
+
+  private async shareBlobViaCapacitorCache(
+    blob: Blob,
+    fileName: string,
+  ): Promise<boolean> {
+    interface CapFs {
+      mkdir?: (opts: { directory: string; path: string; recursive?: boolean }) => Promise<unknown>;
+      writeFile: (opts: { directory: string; path: string; data: string }) => Promise<unknown>;
+      appendFile?: (opts: { directory: string; path: string; data: string }) => Promise<unknown>;
+      open: (opts: { share?: boolean; directory: string; path: string }) => Promise<unknown>;
+    }
+    interface CapHost {
+      Capacitor?: {
+        getPlatform?: () => string;
+        isNativePlatform?: () => boolean;
+        Plugins?: { Filesystem?: CapFs };
+        registerPlugin?: (name: string) => CapFs;
+      };
+    }
+    const cap = (window as unknown as CapHost).Capacitor;
+    if (!cap) return false;
+    if (typeof cap.getPlatform === 'function' && cap.getPlatform() === 'web') return false;
+    if (typeof cap.isNativePlatform === 'function' && !cap.isNativePlatform()) return false;
+    const fs = cap.Plugins?.Filesystem
+      ?? (typeof cap.registerPlugin === 'function' ? cap.registerPlugin('Filesystem') : undefined);
+    if (!fs || typeof fs.writeFile !== 'function' || typeof fs.open !== 'function') return false;
+
+    const dir = 'sparkmemo-image-share';
+    const safeName = (fileName || '')
+      .replace(/[/\\:?*"<>|\r\n]/g, '_')
+      .replace(/^\.+/, '')
+      .trim() || 'image.png';
+    const path = `${dir}/${safeName}`;
+    const toBase64 = (bytes: Uint8Array): string => {
+      const sliceSize = 0x8000;
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i += sliceSize) {
+        const chunk = bytes.subarray(i, Math.min(i + sliceSize, bytes.byteLength));
+        let part = '';
+        for (let j = 0; j < chunk.length; j += 1) {
+          part += String.fromCharCode(chunk[j]);
+        }
+        binary += part;
+      }
+      return btoa(binary);
+    };
+
+    if (typeof fs.mkdir === 'function') {
+      await fs.mkdir({ directory: 'CACHE', path: dir, recursive: true }).catch(() => undefined);
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const singleLimit = 4 * 1024 * 1024;
+    const chunkBytes = 983040;
+    if (bytes.byteLength <= singleLimit || typeof fs.appendFile !== 'function') {
+      await fs.writeFile({ directory: 'CACHE', path, data: toBase64(bytes) });
+    } else {
+      await fs.writeFile({ directory: 'CACHE', path, data: '' });
+      for (let offset = 0; offset < bytes.byteLength; offset += chunkBytes) {
+        const end = Math.min(offset + chunkBytes, bytes.byteLength);
+        await fs.appendFile({
+          directory: 'CACHE',
+          path,
+          data: toBase64(bytes.subarray(offset, end)),
+        });
+      }
+    }
+    await fs.open({ share: true, directory: 'CACHE', path });
+    return true;
+  }
+
+  /**
+   * Share or save the current image on mobile:
+   * 1. Local Photos-compatible vault files use Obsidian's native share sheet;
+   * 2. WebP/SVG/non-vault images convert to PNG, write to Capacitor cache, and open native share;
+   * 3. Fallback to Web Share API (if available) or desktop download.
+   */
+  private async shareOrSaveCurrentImage(
+    preloaded?: { blob: Blob; file: File | null; shareName: string; mime: string } | null,
+    preloadPromise?: Promise<{ blob: Blob; file: File | null; shareName: string; mime: string } | null>,
+  ): Promise<void> {
     try {
       const vaultPath = this.items[this.index].path;
-      if (vaultPath && !/\.svg$/i.test(vaultPath)) {
+      if (vaultPath && /\.(png|jpe?g|heic|heif|gif)$/i.test(vaultPath)) {
         const shareOrOpenFile = (
           this.app as import('obsidian').App & {
             shareOrOpenFile?: (path: string) => Promise<void>;
@@ -11203,22 +11345,33 @@ class ImagePreviewModal extends Modal {
         }
       }
 
-      const blob = await this.currentBlob();
-      const fileName = this.currentFileName();
-      const isSvg = blob.type === 'image/svg+xml' || /\.svg$/i.test(fileName);
-      const outBlob = isSvg ? await this.toPng(blob) : blob;
-      const shareName = isSvg
-        ? fileName.replace(/\.svg$/i, '.png') + (/\.svg$/i.test(fileName) ? '' : '.png')
-        : fileName;
+      const prepared = preloaded
+        ?? (preloadPromise !== undefined ? await preloadPromise : null)
+        ?? await this.prepareShareableImage();
+
+      if (await this.shareBlobViaCapacitorCache(prepared.blob, prepared.shareName)) {
+        return;
+      }
+
       const nav = navigator as Navigator & {
         canShare?: (data: ShareData) => boolean;
       };
-      if (typeof nav.share === 'function' && typeof File === 'function') {
-        const file = new File([outBlob], shareName, { type: outBlob.type || 'image/png' });
-        if (!nav.canShare || nav.canShare({ files: [file] })) {
-          await nav.share({ files: [file], title: shareName });
+      const canShareFile = (file: File): boolean => (
+        typeof nav.share === 'function' &&
+        (!nav.canShare || nav.canShare({ files: [file] }))
+      );
+      if (prepared.file && canShareFile(prepared.file)) {
+        try {
+          await nav.share({ files: [prepared.file], title: prepared.shareName });
           return;
+        } catch (e) {
+          if (e instanceof Error && e.name === 'AbortError') return;
         }
+      }
+
+      if (Platform.isMobile) {
+        notice(t('shareCard.shareFailed', { error: t('preview.errorCanvasUnavailable') }));
+        return;
       }
       await this.saveCurrentImage();
     } catch (e) {
@@ -11232,11 +11385,13 @@ class ImagePreviewModal extends Modal {
    * accepts PNG, so anything else (WebP/JPEG) is re-encoded via canvas first.
    * Pass the pending Promise into ClipboardItem to preserve iOS user activation.
    */
-  private async copyCurrentImage(): Promise<void> {
+  private async copyCurrentImage(preloadedPng?: Blob): Promise<void> {
     try {
-      const pngPromise = this.currentBlob().then(blob =>
-        blob.type === 'image/png' ? blob : this.toPng(blob),
-      );
+      const pngPromise = preloadedPng
+        ? Promise.resolve(preloadedPng)
+        : this.currentBlob().then(blob => (
+          blob.type === 'image/png' ? blob : this.toPng(blob)
+        ));
       let item: ClipboardItem;
       try {
         item = new ClipboardItem({ 'image/png': pngPromise });
@@ -11361,6 +11516,7 @@ class ImagePreviewModal extends Modal {
     this.dismissMobileMenu?.();
     this.dismissMobileMenu = null;
     this.menuOpen = false;
+    this.suppressClickUntil = 0;
     activeDocument.removeEventListener('keydown', this.keyHandler);
     window.removeEventListener('blur', this.blurHandler);
     this.contentEl.empty();
