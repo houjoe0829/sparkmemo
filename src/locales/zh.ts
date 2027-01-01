@@ -78,7 +78,7 @@ const zh: TranslationDictionary = {
   "capture.realtimeTranscribing": "实时转写中…",
   "capture.add": "添加",
   "capture.addTag": "添加标签",
-  "capture.addMention": "引用笔记",
+  "capture.addMention": "引用文件",
   "capture.enterZen": "进入 Zen 模式",
   "capture.exitZen": "退出 Zen 模式",
   "capture.zenSaveFailed": "Zen 模式状态保存失败，请重试。",

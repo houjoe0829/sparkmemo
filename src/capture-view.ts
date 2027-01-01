@@ -98,7 +98,13 @@ import {
 } from './capture-composer';
 import type { MarkdownFormatAction } from './markdown-editing';
 import { isPosInFencedCode } from './markdown-live-preview';
-import { enhanceNoteReferencePills, NOTE_REF_PILL_ICON } from './note-reference-pills';
+import {
+  getMentionFileBadge,
+  isMentionableVaultFile,
+  pickReferencePillIcon,
+  enhanceNoteReferencePills,
+} from './note-reference-pills';
+import { isKodaEnabled } from './myclaudian-bridge';
 import { enhanceTagPills } from './tag-pills';
 import { EXIF_HEADER_MAX_BYTES, type ExifGpsCoordinate, readExifMetadata } from './exif';
 import { reverseGeocodeCity } from './geocode';
@@ -380,8 +386,9 @@ export class JournalCaptureView extends ItemView {
   private tagSuggestRange: { start: number; end: number } | null = null;
   private tagSuggestMatches: string[] = [];
   private tagSuggestIndex = 0;
-  /** Vault-wide markdown file list, sorted by name. Rebuilt lazily; invalidated on vault/metadata changes. */
+  /** Vault-wide mentionable file list, sorted by recency. Rebuilt lazily; invalidated on vault/metadata changes. */
   private mentionCache: TFile[] | null = null;
+  private mentionCacheIncludeRemix: boolean | null = null;
   private mentionSuggestEl!: HTMLElement;
   /** Character range in `textareaEl.value` of the `@partial` currently being completed, or null while the popup is closed. */
   private mentionSuggestRange: { start: number; end: number } | null = null;
@@ -689,6 +696,9 @@ export class JournalCaptureView extends ItemView {
         const day = this.days.find(d => d.filePath === file.path);
         if (day) {
           this.scheduleDayRefresh(day);
+        }
+        if (isMentionableVaultFile(file, { includeRemix: isKodaEnabled(this.app) })) {
+          this.mentionCache = null;
         }
         if (file.extension === 'md') {
           this.markStatsDirtyForFile(file);
@@ -1638,14 +1648,15 @@ export class JournalCaptureView extends ItemView {
    * 否则再新开。按住 ⌘/Ctrl 时强制新开一个 tab。
    */
   private openInternalLink(href: string, forceNewLeaf: boolean): void {
-    if (!forceNewLeaf) {
+    if (!forceNewLeaf && !href.includes('#')) {
       const target = this.app.metadataCache.getFirstLinkpathDest(href, '');
       if (target) {
         let existing: import('obsidian').WorkspaceLeaf | null = null;
         this.app.workspace.iterateAllLeaves(leaf => {
           if (existing) return;
-          const state = leaf.getViewState();
-          if (state.type === 'markdown' && (state.state as { file?: string })?.file === target.path) {
+          const viewFile = (leaf.view as { file?: TFile | null } | undefined)?.file;
+          const stateFile = (leaf.getViewState().state as { file?: string } | undefined)?.file;
+          if (viewFile?.path === target.path || stateFile === target.path) {
             existing = leaf;
           }
         });
@@ -4936,11 +4947,18 @@ export class JournalCaptureView extends ItemView {
 
   // ── Note mention ("@") suggestion popup ─────────────────────────────────
 
-  /** Every markdown file in the vault, most recently modified first — recent notes are what you're usually reaching for. Cached until vault/metadata changes. */
+  /** Mentionable vault files, most recently modified first. Cached until vault/metadata changes. */
   private getVaultFiles(): TFile[] {
-    if (this.mentionCache) return this.mentionCache;
-    const list = this.app.vault.getMarkdownFiles().sort((a, b) => b.stat.mtime - a.stat.mtime);
+    const includeRemix = isKodaEnabled(this.app);
+    if (this.mentionCache && this.mentionCacheIncludeRemix === includeRemix) {
+      return this.mentionCache;
+    }
+    const source = typeof this.app.vault.getFiles === 'function'
+      ? this.app.vault.getFiles().filter(file => isMentionableVaultFile(file, { includeRemix }))
+      : this.app.vault.getMarkdownFiles();
+    const list = source.slice().sort((a, b) => b.stat.mtime - a.stat.mtime);
     this.mentionCache = list;
+    this.mentionCacheIncludeRemix = includeRemix;
     return list;
   }
 
@@ -4981,11 +4999,22 @@ export class JournalCaptureView extends ItemView {
     // Notes currently open in a tab are almost always what the user is
     // reaching for — surface them first. Computed fresh each keystroke since
     // tab state changes independently of vault mtime.
+    const includeRemix = isKodaEnabled(this.app);
     const openPaths = new Set<string>();
-    this.app.workspace.getLeavesOfType('markdown').forEach((leaf) => {
-      const file = leaf.view instanceof MarkdownView ? leaf.view.file : null;
-      if (file) openPaths.add(file.path);
-    });
+    const collectLeaf = (leaf: import('obsidian').WorkspaceLeaf) => {
+      const view = leaf?.view;
+      const file = view instanceof MarkdownView
+        ? view.file
+        : (view as { file?: TFile | null } | undefined)?.file;
+      if (file?.path && isMentionableVaultFile(file, { includeRemix })) {
+        openPaths.add(file.path);
+      }
+    };
+    if (typeof this.app.workspace.iterateAllLeaves === 'function') {
+      this.app.workspace.iterateAllLeaves(collectLeaf);
+    } else {
+      this.app.workspace.getLeavesOfType('markdown').forEach(collectLeaf);
+    }
     const byOpenThenRecency = (a: TFile, b: TFile) => {
       const ao = openPaths.has(a.path) ? 1 : 0;
       const bo = openPaths.has(b.path) ? 1 : 0;
@@ -4994,23 +5023,26 @@ export class JournalCaptureView extends ItemView {
     };
     // With no query, lean on the recency ordering from getVaultFiles() as-is,
     // but lift open tabs to the top. Once the user starts typing, prefer
-    // name-prefix matches over mid-name matches (both groups keep their
-    // open-tabs-first + recency order), since a prefix match is almost
-    // always the note they mean.
+    // name-prefix matches over mid-name matches and type/path matches last.
     let matches: TFile[];
     if (q.length === 0) {
       matches = all.slice().sort(byOpenThenRecency);
     } else {
       const startsWith: TFile[] = [];
       const contains: TFile[] = [];
+      const typeMatches: TFile[] = [];
       for (const f of all) {
         const name = f.basename.toLowerCase();
+        const ext = (f.extension ?? '').toLowerCase();
+        const fullName = (f.name ?? f.path ?? '').toLowerCase();
         if (name.startsWith(q)) startsWith.push(f);
         else if (name.includes(q)) contains.push(f);
+        else if (ext.includes(q) || fullName.includes(q)) typeMatches.push(f);
       }
       startsWith.sort(byOpenThenRecency);
       contains.sort(byOpenThenRecency);
-      matches = startsWith.concat(contains);
+      typeMatches.sort(byOpenThenRecency);
+      matches = startsWith.concat(contains, typeMatches);
     }
     matches = matches.slice(0, 8);
 
@@ -5036,11 +5068,18 @@ export class JournalCaptureView extends ItemView {
         cls: 'jp-mention-suggest-icon',
         attr: { 'aria-hidden': 'true' },
       });
-      setIcon(iconEl, NOTE_REF_PILL_ICON);
+      setIcon(iconEl, pickReferencePillIcon(file));
       item.createSpan({
         cls: 'jp-mention-suggest-label',
         text: file.basename,
       });
+      const badge = getMentionFileBadge(file);
+      if (badge) {
+        item.createSpan({
+          cls: 'jp-mention-suggest-badge',
+          text: badge,
+        });
+      }
       // mousedown (not click) fires before the textarea's blur handler runs.
       item.addEventListener('mousedown', (e) => {
         e.preventDefault();
@@ -5068,7 +5107,13 @@ export class JournalCaptureView extends ItemView {
   private selectMentionSuggestion(file: TFile) {
     const range = this.mentionSuggestRange;
     if (!range) return;
-    const linktext = this.app.metadataCache.fileToLinktext(file, '', true);
+    const ext = (file.extension ?? '').toLowerCase();
+    const fallbackLinktext = ext && ext !== 'md'
+      ? (file.path || file.name || `${file.basename}.${ext}`)
+      : file.basename;
+    const linktext = this.app.metadataCache?.fileToLinktext
+      ? this.app.metadataCache.fileToLinktext(file, '', true)
+      : fallbackLinktext;
     const value = this.textareaEl.value;
     const inserted = `[[${linktext}]] `;
     this.textareaEl.value = value.slice(0, range.start) + inserted + value.slice(range.end);

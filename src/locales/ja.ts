@@ -78,7 +78,7 @@ const dictionary: TranslationDictionary = {
   "capture.realtimeTranscribing": "リアルタイムで文字起こし中…",
   "capture.add": "追加",
   "capture.addTag": "タグを追加",
-  "capture.addMention": "ノートを参照",
+  "capture.addMention": "ファイルを参照",
   "capture.enterZen": "Zen モードを開始",
   "capture.exitZen": "Zen モードを終了",
   "capture.zenSaveFailed": "Zen モードの状態を保存できませんでした。もう一度お試しください。",

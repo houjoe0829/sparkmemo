@@ -4534,4 +4534,83 @@ test('thread detail footer supports inline new follow-up composer and link-exist
   }
 });
 
+test('mention popup supports .canvas, .base, and Koda-gated .remix with type badges, open non-md tab priority, and tab reuse', () => {
+  const { view } = composer();
+  const files = [
+    { path: 'Notes/周报.md', name: '周报.md', basename: '周报', extension: 'md', stat: { mtime: 500 } },
+    { path: 'Maps/梳理.canvas', name: '梳理.canvas', basename: '梳理', extension: 'canvas', stat: { mtime: 200 } },
+    { path: 'Tables/清单.base', name: '清单.base', basename: '清单', extension: 'base', stat: { mtime: 100 } },
+    { path: '2-Areas/原型页.remix', name: '原型页.remix', basename: '原型页', extension: 'remix', stat: { mtime: 50 } },
+    { path: 'Assets/photo.webp', name: 'photo.webp', basename: 'photo', extension: 'webp', stat: { mtime: 999 } },
+    { path: 'Docs/spec.pdf', name: 'spec.pdf', basename: 'spec', extension: 'pdf', stat: { mtime: 888 } },
+  ];
+  const canvasLeaf = {
+    view: { file: files[1] },
+    getViewState: () => ({ type: 'canvas', state: { file: files[1].path } }),
+  };
+  const remixLeaf = {
+    view: { file: files[3] },
+    getViewState: () => ({ type: 'koda-remix-file', state: { file: files[3].path } }),
+  };
+  const activated = [];
+  const openedLinks = [];
+  view.app.vault.getFiles = () => files;
+  view.app.vault.getMarkdownFiles = () => [files[0]];
+  view.app.workspace = {
+    iterateAllLeaves: cb => [canvasLeaf, remixLeaf].forEach(cb),
+    getLeavesOfType: () => [],
+    setActiveLeaf: (leaf, opts) => activated.push([leaf, opts]),
+    openLinkText: (href, sourcePath, newLeaf) => openedLinks.push([href, sourcePath, newLeaf]),
+  };
+  view.app.metadataCache = {
+    getFirstLinkpathDest: href => files.find(f => f.path === href || f.name === href) || null,
+    fileToLinktext: f => (f.extension === 'md' ? f.basename : f.path),
+  };
+  view.positionSuggestPopup = () => {};
+  view.scrollSuggestItemIntoView = () => {};
+
+  // Without Koda enabled, .remix is hidden and only md/canvas/base appear (with open canvas lifted first).
+  view.app.plugins = { enabledPlugins: new Set() };
+  view.mentionCache = null;
+  view.textareaEl.value = '@';
+  view.textareaEl.setSelectionRange(1, 1);
+  view.updateMentionSuggestions();
+  assert.deepEqual(
+    plain(view.mentionSuggestMatches.map(f => f.path)),
+    ['Maps/梳理.canvas', 'Notes/周报.md', 'Tables/清单.base'],
+  );
+
+  // With Koda enabled, .remix appears, type-name search works, and right-side badges have no tooltip.
+  view.app.plugins = { enabledPlugins: new Set(['koda']) };
+  view.textareaEl.value = '@remix';
+  view.textareaEl.setSelectionRange(6, 6);
+  view.updateMentionSuggestions();
+  assert.deepEqual(plain(view.mentionSuggestMatches.map(f => f.path)), ['2-Areas/原型页.remix']);
+  const remixItem = view.mentionSuggestEl.children[0];
+  assert.equal(remixItem.children[0].icon, 'layout-template');
+  assert.equal(remixItem.children[1].textContent, '原型页');
+  assert.equal(remixItem.children[2].textContent, 'Remix');
+  assert.ok(remixItem.children[2].classes.has('jp-mention-suggest-badge'));
+  assert.equal(remixItem.children[2].getAttribute('title'), undefined);
+
+  // Canvas type search and badge.
+  view.textareaEl.value = '@canvas';
+  view.textareaEl.setSelectionRange(7, 7);
+  view.updateMentionSuggestions();
+  assert.deepEqual(plain(view.mentionSuggestMatches.map(f => f.path)), ['Maps/梳理.canvas']);
+  assert.equal(view.mentionSuggestEl.children[0].children[0].icon, 'layout-dashboard');
+  assert.equal(view.mentionSuggestEl.children[0].children[2].textContent, 'Canvas');
+
+  // openInternalLink reuses open non-md tabs, but delegates anchors and Cmd/Ctrl new-leaf clicks.
+  view.openInternalLink('Maps/梳理.canvas', false);
+  view.openInternalLink('2-Areas/原型页.remix', false);
+  view.openInternalLink('2-Areas/原型页.remix#首页', false);
+  view.openInternalLink('Maps/梳理.canvas', true);
+  assert.deepEqual(activated.map(([leaf]) => leaf), [canvasLeaf, remixLeaf]);
+  assert.deepEqual(openedLinks, [
+    ['2-Areas/原型页.remix#首页', '', false],
+    ['Maps/梳理.canvas', '', true],
+  ]);
+});
+
 })().catch(error => { console.error(error); process.exitCode = 1; });

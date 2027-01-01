@@ -78,7 +78,7 @@ const dictionary: TranslationDictionary = {
   "capture.realtimeTranscribing": "即時轉寫中…",
   "capture.add": "新增",
   "capture.addTag": "新增標籤",
-  "capture.addMention": "引用筆記",
+  "capture.addMention": "引用檔案",
   "capture.enterZen": "進入 Zen 模式",
   "capture.exitZen": "退出 Zen 模式",
   "capture.zenSaveFailed": "Zen 模式狀態儲存失敗，請重試。",

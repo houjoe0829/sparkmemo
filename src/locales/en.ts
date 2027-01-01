@@ -76,7 +76,7 @@ const en = {
   "capture.realtimeTranscribing": "Transcribing live…",
   "capture.add": "Add",
   "capture.addTag": "Add tag",
-  "capture.addMention": "Mention a note",
+  "capture.addMention": "Mention a file",
   "capture.enterZen": "Enter Zen mode",
   "capture.exitZen": "Exit Zen mode",
   "capture.zenSaveFailed": "Could not remember Zen mode. Please try again.",

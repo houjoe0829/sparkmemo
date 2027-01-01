@@ -53,6 +53,17 @@ export function getMyClaudian(app: App): MyClaudianPlugin | null {
   return null;
 }
 
+/** True when Koda (or legacy desktop/mobile plugin IDs) is enabled in this vault. */
+export function isKodaEnabled(app: App): boolean {
+  const registry = (app as unknown as { plugins?: PluginRegistry }).plugins;
+  if (!registry) return false;
+  const ids = Platform.isMobile ? MOBILE_PLUGIN_IDS : DESKTOP_PLUGIN_IDS;
+  if (registry.enabledPlugins) {
+    return ids.some(id => registry.enabledPlugins?.has(id) === true);
+  }
+  return ids.some(id => Boolean(registry.plugins?.[id]));
+}
+
 /** True when the "Send to Koda" entry has somewhere to open. */
 export function isMyClaudianAvailable(app: App): boolean {
   return getMyClaudian(app) !== null;

@@ -37,6 +37,10 @@ function loadModule(file) {
 
 const {
   NOTE_REF_PILL_ICON,
+  extractReferenceExtension,
+  isMentionableVaultFile,
+  pickReferencePillIcon,
+  getMentionFileBadge,
   formatWikilinkLabel,
   findNoteReferencesInLine,
   findNoteReferences,
@@ -353,4 +357,62 @@ test('enhanceNoteReferencePills wraps internal links, compacts paths, keeps alia
 
   assert.equal(codeLink.classList.contains('jp-note-ref-pill'), false);
   assert.equal(iconCalls.length, 2);
+});
+
+test('mention type helpers and capsules support .md, .canvas, .base, and gated .remix', () => {
+  assert.equal(extractReferenceExtension('2-Areas/原型页.remix#首页|二期'), 'remix');
+  assert.equal(isMentionableVaultFile({ path: 'a.md', extension: 'md' }), true);
+  assert.equal(isMentionableVaultFile('Maps/梳理.canvas'), true);
+  assert.equal(isMentionableVaultFile('Tables/清单.base'), true);
+  assert.equal(isMentionableVaultFile('2-Areas/原型页.remix'), false);
+  assert.equal(isMentionableVaultFile('2-Areas/原型页.remix', { includeRemix: true }), true);
+  assert.equal(isMentionableVaultFile('docs/spec.pdf', { includeRemix: true }), false);
+  assert.equal(isMentionableVaultFile('assets/shot.webp', { includeRemix: true }), false);
+  assert.equal(isMentionableVaultFile('data.json', { includeRemix: true }), false);
+
+  assert.equal(formatWikilinkLabel('Maps/梳理.canvas'), '梳理');
+  assert.equal(formatWikilinkLabel('Tables/清单.base'), '清单');
+  assert.equal(formatWikilinkLabel('2-Areas/原型页.remix'), '原型页');
+  assert.equal(formatWikilinkLabel('2-Areas/原型页.remix#首页'), '原型页 > 首页');
+  assert.equal(formatWikilinkLabel('2-Areas/原型页.remix|首页改版'), '首页改版');
+
+  assert.equal(pickReferencePillIcon('note.md'), 'file-text');
+  assert.equal(pickReferencePillIcon('Maps/梳理.canvas'), 'layout-dashboard');
+  assert.equal(pickReferencePillIcon('Tables/清单.base'), 'table');
+  assert.equal(pickReferencePillIcon('2-Areas/原型页.remix'), 'layout-template');
+  assert.equal(getMentionFileBadge('note.md'), '');
+  assert.equal(getMentionFileBadge('Maps/梳理.canvas'), 'Canvas');
+  assert.equal(getMentionFileBadge('Tables/清单.base'), 'Base');
+  assert.equal(getMentionFileBadge('2-Areas/原型页.remix'), 'Remix');
+
+  iconCalls.length = 0;
+  const { doc } = createFakeDOM();
+  const root = doc.createElement('div');
+  for (const [href, text] of [
+    ['Maps/梳理.canvas', '梳理.canvas'],
+    ['Tables/清单.base', 'Tables/清单.base'],
+    ['2-Areas/原型页.remix', '2-Areas/原型页.remix'],
+  ]) {
+    const a = doc.createElement('a');
+    a.className = 'internal-link';
+    a.setAttribute('data-href', href);
+    a.textContent = text;
+    root.appendChild(a);
+  }
+  const previousCreateSpan = global.createSpan;
+  global.createSpan = () => doc.createElement('span');
+  try {
+    enhanceNoteReferencePills(root);
+  } finally {
+    global.createSpan = previousCreateSpan;
+  }
+  const pills = root.querySelectorAll('a.internal-link');
+  assert.deepEqual(
+    pills.map(p => [p.querySelector('span').getAttribute('data-icon'), p.querySelectorAll('span')[1].textContent]),
+    [
+      ['layout-dashboard', '梳理'],
+      ['table', '清单'],
+      ['layout-template', '原型页'],
+    ],
+  );
 });

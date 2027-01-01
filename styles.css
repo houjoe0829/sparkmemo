@@ -729,10 +729,21 @@
   flex: 0 0 auto;
 }
 .jp-mention-suggest-label {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.jp-mention-suggest-badge {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
 }
 .jp-tag-suggest-item--active,
 .jp-tag-suggest-item:hover {

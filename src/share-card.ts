@@ -587,10 +587,15 @@ export function parseInlineRuns(text: string): ShareCardInlineRun[] {
         flushPlain();
         const inner = text.slice(i + 2, close);
         const pipe = inner.indexOf('|');
-        let display = pipe >= 0 ? inner.slice(pipe + 1) : inner;
-        if (pipe < 0) {
-          const hash = display.indexOf('#');
-          if (hash >= 0) display = display.slice(0, hash) || display.slice(hash + 1);
+        const alias = pipe >= 0 ? inner.slice(pipe + 1).trim() : '';
+        let display = alias;
+        if (!display) {
+          const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+          const hash = target.indexOf('#');
+          display = hash >= 0 ? (target.slice(0, hash).trim() || target.slice(hash + 1).trim()) : target;
+          const slash = display.lastIndexOf('/');
+          if (slash >= 0) display = display.slice(slash + 1);
+          display = display.replace(/\.(?:md|canvas|base|remix)$/i, '');
         }
         pushRun(runs, display.trim(), 'link');
         i = close + 2;

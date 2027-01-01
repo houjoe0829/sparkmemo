@@ -15,6 +15,60 @@ import {
 import { setIcon } from 'obsidian';
 
 export const NOTE_REF_PILL_ICON = 'file-text';
+const CORE_MENTION_EXTENSIONS = new Set(['md', 'canvas', 'base']);
+const STRIP_MENTION_EXT_RE = /\.(?:md|canvas|base|remix)$/i;
+
+export type ReferenceTarget = string | {
+  extension?: string | null;
+  path?: string | null;
+  name?: string | null;
+};
+
+/** Extract lowercase file extension from a TFile-like object or wikilink target string. */
+export function extractReferenceExtension(fileOrTarget: ReferenceTarget | null | undefined): string {
+  if (!fileOrTarget) return '';
+  if (typeof fileOrTarget === 'object' && typeof fileOrTarget.extension === 'string' && fileOrTarget.extension) {
+    return fileOrTarget.extension.toLowerCase();
+  }
+  const raw = typeof fileOrTarget === 'object'
+    ? (fileOrTarget.path ?? fileOrTarget.name ?? '')
+    : fileOrTarget;
+  const pipeIndex = raw.indexOf('|');
+  const beforePipe = (pipeIndex >= 0 ? raw.slice(0, pipeIndex) : raw).trim();
+  const hashIndex = beforePipe.indexOf('#');
+  const target = (hashIndex >= 0 ? beforePipe.slice(0, hashIndex) : beforePipe).trim();
+  if (!target) return '';
+  const slashIndex = target.lastIndexOf('/');
+  const fileName = slashIndex >= 0 ? target.slice(slashIndex + 1) : target;
+  const dotIndex = fileName.lastIndexOf('.');
+  if (dotIndex <= 0 || dotIndex === fileName.length - 1) return '';
+  return fileName.slice(dotIndex + 1).toLowerCase();
+}
+
+export function isMentionableVaultFile(
+  fileOrPath: ReferenceTarget | null | undefined,
+  options?: { includeRemix?: boolean },
+): boolean {
+  const ext = extractReferenceExtension(fileOrPath);
+  if (CORE_MENTION_EXTENSIONS.has(ext)) return true;
+  return options?.includeRemix === true && ext === 'remix';
+}
+
+export function pickReferencePillIcon(fileOrTarget: ReferenceTarget | null | undefined): string {
+  const ext = extractReferenceExtension(fileOrTarget);
+  if (ext === 'remix') return 'layout-template';
+  if (ext === 'canvas') return 'layout-dashboard';
+  if (ext === 'base') return 'table';
+  return NOTE_REF_PILL_ICON;
+}
+
+export function getMentionFileBadge(fileOrTarget: ReferenceTarget | null | undefined): string {
+  const ext = extractReferenceExtension(fileOrTarget);
+  if (ext === 'remix') return 'Remix';
+  if (ext === 'canvas') return 'Canvas';
+  if (ext === 'base') return 'Base';
+  return '';
+}
 
 export interface NoteReferenceMatch {
   from: number;
@@ -44,7 +98,7 @@ export function formatWikilinkLabel(rawInner: string): string {
 
   const slashIndex = pathPart.lastIndexOf('/');
   const fileName = slashIndex >= 0 ? pathPart.slice(slashIndex + 1) : pathPart;
-  const base = fileName.replace(/\.md$/i, '');
+  const base = fileName.replace(STRIP_MENTION_EXT_RE, '');
 
   if (subpathPart.length > 0) {
     const formattedSubpath = subpathPart
@@ -225,6 +279,7 @@ class NoteReferenceWidget extends WidgetType {
     readonly label: string,
     readonly ariaLabel: string,
     readonly selected: boolean,
+    readonly icon: string = NOTE_REF_PILL_ICON,
   ) {
     super();
   }
@@ -234,6 +289,7 @@ class NoteReferenceWidget extends WidgetType {
       this.label === other.label
       && this.ariaLabel === other.ariaLabel
       && this.selected === other.selected
+      && this.icon === other.icon
     );
   }
 
@@ -247,7 +303,7 @@ class NoteReferenceWidget extends WidgetType {
     icon.className = 'jp-note-ref-pill-icon';
     icon.setAttribute('aria-hidden', 'true');
     if (typeof setIcon === 'function') {
-      setIcon(icon, NOTE_REF_PILL_ICON);
+      setIcon(icon, this.icon);
     }
 
     const label = createSpan();
@@ -271,7 +327,7 @@ function buildNoteReferenceDecorations(state: EditorState): DecorationSet {
     const selected = !selection.empty && selection.from < match.to && selection.to > match.from;
     const ariaLabel = match.target || match.label;
     return Decoration.replace({
-      widget: new NoteReferenceWidget(match.label, ariaLabel, selected),
+      widget: new NoteReferenceWidget(match.label, ariaLabel, selected, pickReferencePillIcon(match.target)),
       deleteWithTrailingSpace: true,
     }).range(match.from, match.to);
   });
@@ -406,15 +462,21 @@ export function enhanceNoteReferencePills(container: HTMLElement): void {
     icon.className = 'jp-note-ref-pill-icon';
     icon.setAttribute('aria-hidden', 'true');
     if (typeof setIcon === 'function') {
-      setIcon(icon, NOTE_REF_PILL_ICON);
+      setIcon(icon, pickReferencePillIcon(href));
     }
 
     const label = createSpan();
     label.className = 'jp-note-ref-pill-label';
 
+    const hrefFileName = href.split('/').pop() ?? href;
     const shouldCompact = a.childElementCount === 0
       && href.length > 0
-      && (rawText === href || rawText === href.replace(/\.md$/i, ''));
+      && (
+        rawText === href
+        || rawText === href.replace(STRIP_MENTION_EXT_RE, '')
+        || rawText === hrefFileName
+        || rawText === hrefFileName.replace(STRIP_MENTION_EXT_RE, '')
+      );
 
     if (shouldCompact) {
       label.textContent = formatWikilinkLabel(href);

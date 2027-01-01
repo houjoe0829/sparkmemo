@@ -312,3 +312,14 @@ test('share card parses underscore italic, bold-italic, and horizontal rules saf
     assert.equal(horizontalLines.length, 5);
   }
 });
+
+test('prepareShareCardContent compacts non-md wikilink paths and extensions while keeping aliases', () => {
+  const sc = loadShareCard();
+  const content = sc.prepareShareCardContent(
+    '查看 [[Maps/梳理.canvas]]、[[2-Areas/原型页.remix]]、[[Tables/清单.base|清单别名]] 与 [[Projects/方案.md#背景]]',
+  );
+  assert.deepEqual(
+    content.blocks[0].runs.filter(r => r.kind === 'link').map(r => r.text),
+    ['梳理', '原型页', '清单别名', '方案'],
+  );
+});

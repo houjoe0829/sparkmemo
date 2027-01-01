@@ -108,18 +108,19 @@
 
 ### 候选来源（`getVaultFiles`）
 
-- `vault.getMarkdownFiles()` 取全部笔记文件，按 `mtime` 降序（最近修改的排最前）
-- 结果缓存在 `this.mentionCache`；监听 `metadataCache.on('changed')` 及 `vault` 的 `create`/`delete`/`rename` 事件使缓存失效
+- 默认通过 `vault.getFiles()` 按白名单筛选 `.md` 笔记、`.canvas` 白板和 `.base` 数据库，并在检测到 Koda 已启用时静默纳入 `.remix` 交付物；按 `mtime` 降序（最近修改的排最前）
+- 结果缓存在 `this.mentionCache`（同时记录是否启用 `.remix`）；监听 `metadataCache.on('changed')`、`vault` 的 `create`/`delete`/`rename` 及白名单类型文件的 `modify` 事件使缓存失效
 
 ### 展示与过滤
 
-- `query` 为空 → 按缓存的"最近修改优先"顺序展示前 8 个
-- `query` 非空 → 先取「笔记名前缀匹配」的结果，再补「笔记名中间包含」的结果（两组内部各自保持最近修改优先），合并后取前 8 个
+- `query` 为空 → 按「已打开标签页优先（覆盖全部文件视图）+ 最近修改优先」顺序展示前 8 个
+- `query` 非空 → 按「文件名前缀匹配」→「文件名包含」→「扩展名/类型名/路径包含（如 `canvas`、`base`、`remix`）」三组依次排序（每组内保持已打开标签页优先 + 最近修改优先），合并后取前 8 个
+- 候选列表左侧按类型显示图标，非 `.md` 文件右侧显示类型小标（`Canvas`、`Base`、`Remix`），不添加悬停提示
 - 没有任何匹配 → 关闭下拉框（不展示空列表）
 
 ### 插入内容
 
-确认候选项时，用 Obsidian 的 `metadataCache.fileToLinktext(file, '', true)` 计算「同名笔记消歧后的最短链接文本」，插入 `[[链接文本]] `（末尾带空格）。这是标准的 Obsidian wiki 链接语法，落盘后可以正常点击跳转，也会被 Obsidian 的反向链接/图谱识别。
+确认候选项时，用 Obsidian 的 `metadataCache.fileToLinktext(file, '', true)` 计算「同名消歧后的最短链接文本」，插入 `[[链接文本]] `（末尾带空格，非 `.md` 文件由 Obsidian 保留扩展名）。这是标准的 Obsidian wiki 链接语法，落盘后点击会优先复用已打开的对应标签页（无 `#` 锚点且未按 ⌘/Ctrl 时），也会被 Obsidian 的反向链接、图谱与改名自动更新识别。
 
 ## 状态 pill（`.jp-capture-top-pill-row`，textarea 顶部）
 
@@ -149,5 +150,5 @@
 ## 已知限制
 
 - 标签建议下拉框只读取"已存在于库中的标签"，不支持在弹窗里直接新建从未出现过的标签——但这不影响手动打完整标签名，落盘后 Obsidian 会正常识别
-- 笔记引用下拉框只能引用"已存在的笔记"，不支持像 Obsidian 原生双链那样"输入不存在的笔记名会新建一篇笔记"
+- 笔记引用下拉框只能引用"已存在的文件"，不支持像 Obsidian 原生双链那样"输入不存在的笔记名会新建一篇笔记"
 - 这是一个自制的纯文本框（非 Obsidian 正式 CM6 编辑器），Obsidian 原生的标签/双链自动补全不会自动出现在这里；本文档描述的两个下拉框（`#` 标签、`@` 笔记引用）是插件自己实现的等效功能
