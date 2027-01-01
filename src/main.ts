@@ -28,6 +28,7 @@ import {
   createDailyNote,
   getAllDailyNotes,
   getDailyNote,
+  getDateFromFile,
 } from 'obsidian-daily-notes-interface';
 
 import {
@@ -46,6 +47,16 @@ import { normalizeLanguage, setLanguage, t } from './i18n';
 import { SparkMemoSettingTab } from './settings-tab';
 import { notice } from './notice';
 import { initializeGeocoding } from './geocode';
+import { type RegisterCliHandlerFn, registerSparkMemoCli } from './cli';
+
+function getOptionalCliRegistrar(plugin: Plugin): RegisterCliHandlerFn | undefined {
+  const candidate = plugin as { registerCliHandler?: RegisterCliHandlerFn };
+  const fn = candidate.registerCliHandler;
+  if (typeof fn !== 'function') return undefined;
+  return (command, description, flags, handler) => {
+    fn.call(plugin, command, description, flags, handler);
+  };
+}
 
 // ── CM6 utilities ───────────────────────────────────────────────────────────
 
@@ -79,6 +90,32 @@ export default class SparkMemoPlugin extends Plugin {
     });
     this.addRibbonIcon('sparkle', t('ribbon.captureView'), () => void this.activateCaptureView())
       .addClass('jp-no-tooltip');
+
+    registerSparkMemoCli({
+      settings: this.settings,
+      app: this.app,
+      registerCliHandler: getOptionalCliRegistrar(this),
+      dailyNotes: {
+        isLoaded: () => appHasDailyNotesPluginLoaded(),
+        getAllDailyNotes: () => getAllDailyNotes(),
+        getDateIsoFromFile: (file: TFile) => {
+          const parsed = getDateFromFile(file, 'day');
+          return parsed ? parsed.format('YYYY-MM-DD') : null;
+        },
+        getDailyNoteByDate: (date: string) => {
+          const note: unknown = getDailyNote(createMoment(date), getAllDailyNotes());
+          return note instanceof TFile ? note : null;
+        },
+        createDailyNoteByDate: async (date: string) => {
+          const created: unknown = await createDailyNote(createMoment(date));
+          if (!(created instanceof TFile)) {
+            throw new Error(t('notice.dailyNoteCreationFailed'));
+          }
+          return created;
+        },
+        todayIso: () => createMoment().format('YYYY-MM-DD'),
+      },
+    });
   }
 
   /**
